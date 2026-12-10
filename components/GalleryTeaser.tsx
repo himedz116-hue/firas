@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { Language } from '../types';
-import { fetchWall } from '../services/galleryApi';
+import { fetchWallCount } from '../services/galleryApi';
 
 // ============================================================
 //  بوابة المعرض — بطاقة عرض جميلة في الرئيسية تفتح صفحة المعرض
@@ -13,8 +13,8 @@ export const GalleryTeaser: React.FC<{ lang: Language; onOpen: () => void }> = (
 
   useEffect(() => {
     let dead = false;
-    fetchWall('newest', false)
-      .then((w) => { if (!dead) setCount(w.length); })
+    fetchWallCount()
+      .then((n) => { if (!dead && typeof n === 'number') setCount(n); })
       .catch(() => {});
     return () => { dead = true; };
   }, []);

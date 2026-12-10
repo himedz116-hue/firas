@@ -92,6 +92,16 @@ export default defineConfig(({ mode }) => {
                 if (route === 'list' && req.method === 'GET') {
                   if (!SB_URL || !SB_KEY) { send(500, { ok: false, error: 'supabase_not_configured' }); return; }
                   const u = new URL(req.url, 'http://localhost');
+                  if (u.searchParams.get('countOnly') === '1') {
+                    const r = await fetch(`${SB_URL}/rest/v1/gallery_items?status=eq.approved&select=id`, {
+                      method: 'HEAD',
+                      headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, Prefer: 'count=exact' },
+                    });
+                    if (!r.ok) { send(500, { ok: false, error: 'db_read_failed' }); return; }
+                    const cr = r.headers.get('content-range') || '';
+                    send(200, { ok: true, count: Number(cr.split('/')[1]) || 0 });
+                    return;
+                  }
                   const sort = u.searchParams.get('sort') === 'top' ? 'likes.desc,created_at.desc' : 'created_at.desc';
                   const limit = Math.min(200, Math.max(1, Number(u.searchParams.get('limit') || 120)));
                   let q = `${SB_URL}/rest/v1/gallery_items?status=eq.approved&select=id,name,caption,media_type,media_url,poster_url,width,height,likes,shares,reports_count,created_at&order=${encodeURIComponent(sort)}&limit=${limit}`;
@@ -806,6 +816,55 @@ export default defineConfig(({ mode }) => {
                 throw new Error(last);
               };
               try {
+                if (platform === 'all') {
+                  const safeOne = async (fn: () => Promise<{ count: number; source: string }>) => {
+                    try { return (await fn()).count; } catch { return null; }
+                  };
+                  const [tiktok, youtube, twitter] = await Promise.all([
+                    safeOne(() => tryFirst([
+                      async () => {
+                        const d: any = await jget(`https://user.tikmatrix.com/api/user?username=${HANDLES.tiktok}`);
+                        const n = parseCompact(d?.stats?.Followers);
+                        if (!n) throw new Error('empty');
+                        return { count: n, source: 'tikmatrix' };
+                      },
+                      async () => {
+                        const d: any = await jget(`https://countik.com/api/tiktok/@${HANDLES.tiktok}`);
+                        const n = parseCompact(d?.followerCount ?? d?.followers ?? d?.follower_count);
+                        if (!n) throw new Error('empty');
+                        return { count: n, source: 'countik' };
+                      },
+                    ])),
+                    safeOne(() => tryFirst([
+                      async () => {
+                        const d: any = await jget(`https://mixerno.space/api/youtube-channel-counter/user/${HANDLES.youtube}`);
+                        const entry = Array.isArray(d?.counts) ? d.counts.find((c: any) => c?.value === 'subscribers') : null;
+                        const n = parseCompact(entry?.count);
+                        if (!n) throw new Error('empty');
+                        return { count: n, source: 'mixerno' };
+                      },
+                      async () => {
+                        const d: any = await jget(`https://pipedapi.kavin.rocks/channel/${HANDLES.youtube}`);
+                        const n = parseCompact(d?.subscriberCount);
+                        if (!n) throw new Error('empty');
+                        return { count: n, source: 'piped' };
+                      },
+                    ])),
+                    safeOne(() => tryFirst([
+                      async () => {
+                        const d: any = await jget(`https://api.fxtwitter.com/${HANDLES.twitter}`);
+                        const n = parseCompact(d?.user?.followers);
+                        if (!n) throw new Error('empty');
+                        return { count: n, source: 'fxtwitter' };
+                      },
+                    ])),
+                  ]);
+                  res.setHeader('Content-Type', 'application/json');
+                  res.setHeader('Access-Control-Allow-Origin', '*');
+                  res.statusCode = 200;
+                  res.end(JSON.stringify({ ok: true, tiktok, youtube, twitter, updatedAt: new Date().toISOString() }));
+                  return;
+                }
                 if (!HANDLES[platform]) {
                   res.statusCode = 400;
                   res.end(JSON.stringify({ error: 'Use ?platform=tiktok|instagram|youtube|twitter' }));
@@ -887,34 +946,88 @@ export default defineConfig(({ mode }) => {
               return;
             }
             if (req.url && req.url.startsWith('/api/kick')) {
-              // Parse the URL
               const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+              const bundle = url.searchParams.get('bundle');
               const endpoint = url.searchParams.get('endpoint');
-              
+              const hdrs = {
+                'Accept': 'application/json',
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+                'Accept-Language': 'en-US,en;q=0.9',
+              };
+              const safeJson = async (target: string, timeoutMs = 9000) => {
+                const c = new AbortController();
+                const t = setTimeout(() => c.abort(), timeoutMs);
+                try {
+                  const r = await fetch(target, { headers: hdrs, signal: c.signal });
+                  if (!r.ok) return null;
+                  return await r.json();
+                } catch { return null; } finally { clearTimeout(t); }
+              };
+
+              if (bundle === 'hub') {
+                const [channel, leaderboards, videos] = await Promise.all([
+                  safeJson('https://kick.com/api/v2/channels/firas'),
+                  safeJson('https://kick.com/api/v2/channels/firas/leaderboards'),
+                  safeJson('https://kick.com/api/v2/channels/firas/videos'),
+                ]);
+                res.setHeader('Content-Type', 'application/json');
+                res.setHeader('Access-Control-Allow-Origin', '*');
+                res.statusCode = (!channel && !leaderboards && !videos) ? 502 : 200;
+                res.end(JSON.stringify({ ok: Boolean(channel || leaderboards || videos), channel, leaderboards, videos }));
+                return;
+              }
+
+              if (bundle === 'botrix') {
+                const raw = await safeJson('https://botrix.live/api/public/leaderboard?platform=kick&user=firas', 10000);
+                if (!Array.isArray(raw)) {
+                  res.setHeader('Content-Type', 'application/json');
+                  res.statusCode = 502;
+                  res.end(JSON.stringify({ ok: false, entries: [], profiles: {} }));
+                  return;
+                }
+                const sorted = [...raw]
+                  .sort((a: any, b: any) =>
+                    (Number.isFinite(b?.watchtime) ? Math.max(0, b.watchtime) : 0) -
+                    (Number.isFinite(a?.watchtime) ? Math.max(0, a.watchtime) : 0) ||
+                    String(a?.name || '').localeCompare(String(b?.name || ''), undefined, { sensitivity: 'base' }))
+                  .slice(0, 50);
+                const profiles: Record<string, any> = {};
+                await Promise.all(
+                  sorted.slice(0, 15).map(async (e: any) => {
+                    const name = String(e?.name || '').trim();
+                    if (!name) return;
+                    const j = await safeJson(`https://kick.com/api/v2/channels/${encodeURIComponent(name)}`, 6500);
+                    const d = j?.data || j;
+                    if (!d) return;
+                    profiles[name] = {
+                      avatar: d?.user?.profile_pic || '',
+                      followers: d?.followers_count != null ? parseInt(String(d.followers_count).replace(/[^\d]/g, ''), 10) || null : null,
+                      bio: d?.user?.bio || '',
+                      verified: d?.verified === true,
+                    };
+                  }),
+                );
+                res.setHeader('Content-Type', 'application/json');
+                res.setHeader('Access-Control-Allow-Origin', '*');
+                res.statusCode = 200;
+                res.end(JSON.stringify({ ok: true, entries: sorted, profiles }));
+                return;
+              }
+
               if (!endpoint) {
                 res.statusCode = 400;
                 res.end(JSON.stringify({ error: 'Missing endpoint' }));
                 return;
               }
-              
+
               try {
                 const targetUrl = Array.isArray(endpoint) ? endpoint[0] : endpoint;
-                
-                // Use built-in Node.js fetch (Node 18+) with timeout so slow Kick API never hangs dev
                 const kickController = new AbortController();
                 const kickTimer = setTimeout(() => kickController.abort(), 12000);
-                const response = await fetch(targetUrl, {
-                  headers: {
-                    'Accept': 'application/json',
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                    'Accept-Language': 'en-US,en;q=0.9',
-                  },
-                  signal: kickController.signal,
-                });
-                
+                const response = await fetch(targetUrl, { headers: hdrs, signal: kickController.signal });
                 const text = await response.text();
                 clearTimeout(kickTimer);
-                
+
                 res.setHeader('Content-Type', 'application/json');
                 res.setHeader('Access-Control-Allow-Origin', '*');
                 res.statusCode = response.status;

@@ -1,11 +1,7 @@
-// Live social counters — 3-layer architecture per platform:
-//   1) /api/social (server-side: Vercel Edge in prod, vite middleware in dev)
-//   2) Direct client fetch (CORS-open sources only)
-//   3) Verified static fallback (last confirmed live numbers, 2026-09-26)
-//
-// Verified live:
-//   TikTok @vfiras3 .... 45,800 (owner-confirmed, 2026-10-05) | YouTube @leveloneclan 111,326 (Mixerno)
-//   X @vfiras3 ......... 68,568 (FixTweet, verified account)
+// Live social counters — zero-CPU-first architecture:
+//   1) Direct browser fetch for CORS-open APIs (0 Vercel server CPU)
+//   2) Single bundled /api/social?platform=all fallback (15-min CDN cache)
+//   3) Verified static fallback + 15-min localStorage cache
 
 export interface SocialMediaStats {
   instagram?: number;
@@ -23,10 +19,10 @@ export const FALLBACK = {
   whatsapp: 36000, // no public API — curated
 };
 
-const CACHE_KEY = 'firas_social_cache_v1';
-export const SOCIAL_TTL_MS = 5 * 60 * 1000;
+const CACHE_KEY = 'firas_social_cache_v2';
+export const SOCIAL_TTL_MS = 15 * 60 * 1000;
 
-async function fetchJson(url: string, timeoutMs = 9000): Promise<any> {
+async function fetchJson(url: string, timeoutMs = 7000): Promise<any> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -35,16 +31,6 @@ async function fetchJson(url: string, timeoutMs = 9000): Promise<any> {
     return await res.json();
   } finally {
     clearTimeout(timeout);
-  }
-}
-
-/** Layer 1 — our server API (works in dev + prod, no CORS issues). */
-async function viaServerApi(platform: 'tiktok' | 'instagram' | 'twitter' | 'youtube'): Promise<number | null> {
-  try {
-    const j = await fetchJson(`/api/social?platform=${platform}`);
-    return typeof j?.count === 'number' && j.count > 0 ? j.count : null;
-  } catch {
-    return null;
   }
 }
 
@@ -57,46 +43,48 @@ function num(v: unknown): number | null {
   return null;
 }
 
-export async function getInstagramFollowers(username = 'vfiras3'): Promise<number> {
-  void username;
-  return (await viaServerApi('instagram')) ?? FALLBACK.instagram;
-}
-
-export async function getTikTokFollowers(username = 'vfiras3'): Promise<number> {
-  const via = await viaServerApi('tiktok');
-  if (via) return via;
-  // Layer 2 — TikMatrix allows CORS + needs no key
-  try {
-    const d = await fetchJson(`https://user.tikmatrix.com/api/user?username=${username}`);
-    const n = num(String(d?.stats?.Followers ?? '').replace(/,/g, ''));
-    if (n) return n;
-  } catch {}
-  return FALLBACK.tiktok;
-}
-
-export async function getTwitterFollowers(username = 'vfiras3'): Promise<number> {
-  const via = await viaServerApi('twitter');
-  if (via) return via;
-  // Layer 2 — FixTweet API (usually CORS-open)
+async function tryDirectTwitter(username = 'vfiras3'): Promise<number | null> {
   try {
     const d = await fetchJson(`https://api.fxtwitter.com/${username}`);
-    const n = num(d?.user?.followers);
-    if (n) return n;
-  } catch {}
-  return FALLBACK.twitter;
+    return num(d?.user?.followers);
+  } catch {
+    return null;
+  }
 }
 
-export async function getYouTubeSubscribers(channelId = 'UCD7EpD4o6bw24c5o5vu4hGQ'): Promise<number> {
-  const via = await viaServerApi('youtube');
-  if (via) return via;
-  // Layer 2 — Mixerno (usually CORS-open)
+async function tryDirectYoutube(channelId = 'UCD7EpD4o6bw24c5o5vu4hGQ'): Promise<number | null> {
   try {
     const d = await fetchJson(`https://mixerno.space/api/youtube-channel-counter/user/${channelId}`);
     const entry = Array.isArray(d?.counts) ? d.counts.find((c: any) => c?.value === 'subscribers') : null;
-    const n = num(entry?.count);
-    if (n) return n;
-  } catch {}
-  return FALLBACK.youtube;
+    return num(entry?.count);
+  } catch {
+    return null;
+  }
+}
+
+async function tryDirectTikTok(username = 'vfiras3'): Promise<number | null> {
+  try {
+    const d = await fetchJson(`https://user.tikmatrix.com/api/user?username=${username}`);
+    return num(String(d?.stats?.Followers ?? '').replace(/,/g, ''));
+  } catch {
+    return null;
+  }
+}
+
+export async function getInstagramFollowers(): Promise<number> {
+  return FALLBACK.instagram;
+}
+
+export async function getTikTokFollowers(username = 'vfiras3'): Promise<number> {
+  return (await tryDirectTikTok(username)) ?? FALLBACK.tiktok;
+}
+
+export async function getTwitterFollowers(username = 'vfiras3'): Promise<number> {
+  return (await tryDirectTwitter(username)) ?? FALLBACK.twitter;
+}
+
+export async function getYouTubeSubscribers(channelId = 'UCD7EpD4o6bw24c5o5vu4hGQ'): Promise<number> {
+  return (await tryDirectYoutube(channelId)) ?? FALLBACK.youtube;
 }
 
 export async function getWhatsAppSubscribers(): Promise<number> {
@@ -104,20 +92,41 @@ export async function getWhatsAppSubscribers(): Promise<number> {
 }
 
 export async function getAllSocialMediaStats(): Promise<SocialMediaStats> {
-  const [instagram, tiktok, twitter, youtube] = await Promise.all([
-    getInstagramFollowers('vfiras3'),
-    getTikTokFollowers('vfiras3'),
-    getTwitterFollowers('vfiras3'),
-    getYouTubeSubscribers('UCD7EpD4o6bw24c5o5vu4hGQ'),
+  // 1) Try direct CORS-open fetches first (0 Vercel CPU)
+  const [directTw, directYt, directTt] = await Promise.all([
+    tryDirectTwitter('vfiras3'),
+    tryDirectYoutube('UCD7EpD4o6bw24c5o5vu4hGQ'),
+    tryDirectTikTok('vfiras3'),
   ]);
-  const stats = { instagram, tiktok, twitter, youtube, whatsapp: FALLBACK.whatsapp };
+
+  let twitter = directTw;
+  let youtube = directYt;
+  let tiktok = directTt;
+
+  // 2) Only if direct browser fetches failed (e.g. adblocker/CORS), do ONE bundled call to /api/social?platform=all
+  if (!twitter || !youtube) {
+    try {
+      const server = await fetchJson('/api/social?platform=all');
+      if (!twitter && typeof server?.twitter === 'number' && server.twitter > 0) twitter = server.twitter;
+      if (!youtube && typeof server?.youtube === 'number' && server.youtube > 0) youtube = server.youtube;
+      if (!tiktok && typeof server?.tiktok === 'number' && server.tiktok > 0) tiktok = server.tiktok;
+    } catch { /* fallback below */ }
+  }
+
+  const stats: SocialMediaStats = {
+    instagram: FALLBACK.instagram,
+    tiktok: tiktok ?? FALLBACK.tiktok,
+    twitter: twitter ?? FALLBACK.twitter,
+    youtube: youtube ?? FALLBACK.youtube,
+    whatsapp: FALLBACK.whatsapp,
+  };
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), stats }));
   } catch {}
   return stats;
 }
 
-/** Instant paint from cache (if fresh), so numbers show before the live fetch lands. */
+/** Instant paint from cache (if fresh), so numbers show before any fetch runs. */
 export function readSocialCache(): (SocialMediaStats & { _fresh: boolean }) | null {
   try {
     const raw = localStorage.getItem(CACHE_KEY);
@@ -137,5 +146,7 @@ export function formatFollowerCount(count: number): string {
 }
 
 export async function getCachedSocialMediaStats(): Promise<SocialMediaStats> {
+  const cached = readSocialCache();
+  if (cached?._fresh) return cached;
   return getAllSocialMediaStats();
 }

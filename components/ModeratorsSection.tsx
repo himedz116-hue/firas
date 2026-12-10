@@ -35,7 +35,7 @@ interface ModProfile {
 
 const CACHE_KEY = 'firas_mods_cache_v1';
 const CACHE_TTL_MS = 30 * 60 * 1000;
-const REFRESH_MS = 10 * 60 * 1000;
+const REFRESH_MS = 30 * 60 * 1000;
 
 const compact = (n: number | null | undefined) => {
   if (n == null || !Number.isFinite(n)) return '---';
@@ -56,18 +56,18 @@ async function fetchJson(url: string, timeoutMs = 10000): Promise<any> {
   }
 }
 
-// Layer 1: our server proxy (no CORS issues) → Layer 2: direct FixTweet → Layer 3: static fallback
+// Layer 1: direct FixTweet from browser (CORS-open = 0 server CPU) → Layer 2: cached server proxy fallback
 async function fetchMod(handle: string): Promise<ModProfile | null> {
   const target = `https://api.fxtwitter.com/${handle}`;
   let user: any = null;
   try {
-    const via = await fetchJson('/api/kick?endpoint=' + encodeURIComponent(target));
-    user = via?.user || null;
+    const direct = await fetchJson(target, 7000);
+    user = direct?.user || null;
   } catch { /* fall through */ }
   if (!user) {
     try {
-      const direct = await fetchJson(target);
-      user = direct?.user || null;
+      const via = await fetchJson('/api/kick?endpoint=' + encodeURIComponent(target));
+      user = via?.user || null;
     } catch { /* fall through */ }
   }
   if (!user) return null;
@@ -166,7 +166,10 @@ const ModeratorsSection: React.FC<ModeratorsSectionProps> = ({ lang }) => {
       } catch { /* ignore */ }
     };
     load(true);
-    const timer = setInterval(() => load(false), REFRESH_MS);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      load(true);
+    }, REFRESH_MS);
     return () => {
       cancelled = true;
       clearInterval(timer);

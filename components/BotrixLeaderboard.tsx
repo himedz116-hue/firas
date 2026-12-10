@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useMemo, useRef } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
+import { fetchBotrixBundle } from '../utils/kickApi';
 
 interface BotrixEntry {
   level: number;
@@ -20,9 +21,6 @@ interface RichEntry extends BotrixEntry {
 interface BotrixLeaderboardProps {
   lang: 'en' | 'ar';
 }
-
-const API_URL = '/api/kick?endpoint=' + encodeURIComponent('https://botrix.live/api/public/leaderboard?platform=kick&user=firas');
-const KICK_CH = (name: string) => '/api/kick?endpoint=' + encodeURIComponent(`https://kick.com/api/v2/channels/${name}`);
 
 // Botrix sends watchtime in MINUTES (e.g. 34485 min = 574h = 23d 22h)
 const formatHours = (minutes: number) => {
@@ -74,8 +72,6 @@ const SkeletonRow: React.FC<{ delay: number }> = ({ delay }) => (
   </div>
 );
 
-const PROFILE_CACHE = new Map<string, { avatar: string; followers: number | null; bio: string; verified: boolean }>();
-
 const ROLE_STYLE: Record<string, { pill: string; dot: string; label: string; ring: string }> = {
   mod: { pill: 'bg-emerald-400/15 border-emerald-400/50 text-emerald-300', dot: 'bg-emerald-400', label: 'MOD', ring: 'border-emerald-400/60' },
   vip: { pill: 'bg-pink-400/15 border-pink-400/50 text-pink-300', dot: 'bg-pink-400', label: 'VIP', ring: 'border-pink-400/60' },
@@ -98,29 +94,24 @@ const ROLE_RING: Record<string, string> = {
   og: '#f59e0b',
 };
 
-// Visual order of the podium columns: 2nd, 1st, 3rd. The rank shown on each
-// entry is still the one it earned in the watchtime sort, not its column.
 const PODIUM_ORDER = [1, 0, 2] as const;
-
-const MiniIcon: React.FC<{ d: string; className?: string }> = ({ d, className }) => (
-  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2}>
-    <path strokeLinecap="round" strokeLinejoin="round" d={d} />
-  </svg>
-);
 
 const BotrixLeaderboard: React.FC<BotrixLeaderboardProps> = ({ lang }) => {
   const [data, setData] = useState<BotrixEntry[] | null>(null);
   const [profiles, setProfiles] = useState<Record<string, { avatar: string; followers: number | null; bio: string; verified: boolean }>>({});
-  const [roles, setRoles] = useState<Record<string, 'mod' | 'vip' | 'og'>>({});
-  const fetchedRef = useRef<Set<string>>(new Set());
+  const [roles] = useState<Record<string, 'mod' | 'vip' | 'og'>>({});
 
   useEffect(() => {
     let cancelled = false;
-    fetch(API_URL)
-      .then(r => r.json())
-      .then((json: BotrixEntry[]) => {
-        if (!cancelled && Array.isArray(json)) setData(json);
-        else if (!cancelled) setData([]);
+    fetchBotrixBundle()
+      .then((bundle) => {
+        if (cancelled) return;
+        if (bundle && Array.isArray(bundle.entries)) {
+          setData(bundle.entries);
+          setProfiles(bundle.profiles || {});
+        } else {
+          setData([]);
+        }
       })
       .catch(() => { if (!cancelled) setData([]); });
     return () => { cancelled = true; };
@@ -128,14 +119,6 @@ const BotrixLeaderboard: React.FC<BotrixLeaderboardProps> = ({ lang }) => {
 
   const sorted = useMemo(() => {
     if (!data) return [];
-    // Rank is decided by WATCHTIME (hours) and nothing else.
-    //
-    // Points used to be the tiebreaker, which quietly meant that whenever two
-    // chatters sat on the same number of hours the board was effectively
-    // being sorted by points - and the top slot could flip on chat volume
-    // rather than on time spent in the fortress. Points are now display-only.
-    // Equal watchtime falls back to the name so the order is deterministic
-    // across reloads instead of depending on whatever order the API returned.
     const minutes = (e: BotrixEntry) =>
       Number.isFinite(e.watchtime) ? Math.max(0, e.watchtime as number) : 0;
 
@@ -144,46 +127,6 @@ const BotrixLeaderboard: React.FC<BotrixLeaderboardProps> = ({ lang }) => {
         || (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' }))
       .slice(0, 50);
   }, [data]);
-
-  // Enrich top chatters with live Kick data (followers, bio, verified, avatar)
-  // Top 15 get full enrichment; the rest render instantly with Botrix data.
-  useEffect(() => {
-    if (!sorted.length) return;
-    const toFetch = sorted.slice(0, 15).map(e => e.name).filter(n => !fetchedRef.current.has(n.toLowerCase()));
-    if (!toFetch.length) return;
-    toFetch.forEach(n => fetchedRef.current.add(n.toLowerCase()));
-    let cancelled = false;
-    const fetchOne = async (name: string) => {
-      try {
-        const cached = PROFILE_CACHE.get(name.toLowerCase());
-        if (cached) return { name, ...cached };
-        const res = await fetch(KICK_CH(name));
-        if (!res.ok) return null;
-        const json = await res.json();
-        const d = json?.data || json;
-        const followers = d?.followers_count != null ? parseInt(String(d.followers_count).replace(/[^\d]/g, ''), 10) || null : null;
-        const out = {
-          name,
-          avatar: d?.user?.profile_pic || '',
-          followers,
-          bio: d?.user?.bio || '',
-          verified: d?.verified === true,
-        };
-        PROFILE_CACHE.set(name.toLowerCase(), { avatar: out.avatar, followers: out.followers, bio: out.bio, verified: out.verified });
-        return out;
-      } catch { return null; }
-    };
-    (async () => {
-      for (let i = 0; i < toFetch.length; i += 4) {
-        const batch = await Promise.all(toFetch.slice(i, i + 4).map(fetchOne));
-        if (cancelled) return;
-        const next: Record<string, { avatar: string; followers: number | null; bio: string; verified: boolean }> = {};
-        batch.forEach(b => { if (b) next[b.name] = { avatar: b.avatar, followers: b.followers, bio: b.bio, verified: b.verified }; });
-        setProfiles(prev => ({ ...prev, ...next }));
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [sorted]);
 
   const rich: RichEntry[] = useMemo(() => sorted.map(e => ({
     ...e,

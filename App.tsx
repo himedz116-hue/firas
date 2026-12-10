@@ -30,7 +30,7 @@ const ModeratorsSection = lazy(() => import('./components/ModeratorsSection'));
 
 // --- Constants (preserved) ---
 const DEFAULT_PROFILE_IMAGE = "/firas-mark.webp";
-import { kickFetch } from './utils/kickApi';
+import { fetchKickHub } from './utils/kickApi';
 import { getAllSocialMediaStats, formatFollowerCount, readSocialCache, SOCIAL_TTL_MS } from './utils/socialMediaApi';
 
 const PC_BACKGROUND = "/bg-pc.jpg";
@@ -250,9 +250,10 @@ const CountUp: React.FC<{ value: number; duration?: number }> = ({ value, durati
     return <span dir="ltr">{n.toLocaleString('en-US')}</span>;
 };
 
-// --- Last Session Report: MISSION DEBRIEF edition (rich Kick data) ---
-const LastSessionReport: React.FC<{ lang: Language; data: any; clips: any[]; past?: any[] }> = ({ lang, data, clips, past = [] }) => {
-    if (!data && (!clips || clips.length === 0)) return null;
+// --- Last Session Report: MISSION DEBRIEF edition (rich Kick data, VODs only) ---
+const vodUuidOf = (v: any) => v?.video?.uuid || v?.uuid || v?.id;
+const LastSessionReport: React.FC<{ lang: Language; data: any; past?: any[] }> = ({ lang, data, past = [] }) => {
+    if (!data) return null;
     const timeAgo = (date: string) => {
         if (!date) return '---';
         const now = new Date(); const pastD = new Date(date);
@@ -274,13 +275,13 @@ const LastSessionReport: React.FC<{ lang: Language; data: any; clips: any[]; pas
     const peak = Number(data.viewer_count ?? 0);
     const durH = data.duration > 1000000 ? data.duration / 3600000 : (Number(data.duration) || 0) / 3600;
     const vph = durH > 0.05 ? Math.round(views / durH) : views;
-    const vodUrl = `https://kick.com/${CHANNEL_SLUG}/videos/${data.id}`;
+    const vodUrl = `https://kick.com/${CHANNEL_SLUG}/videos/${vodUuidOf(data)}`;
     const isSubOnly = data.video?.status === 'subscriber_only' || data.video?.is_private === true;
     const fullDate = (() => { try { return new Date(data.created_at).toLocaleDateString(lang === 'ar' ? 'ar-SA' : 'en-US', { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return ''; } })();
     const sessions = [data, ...past].slice(0, 4);
     const maxV = Math.max(1, ...sessions.map((s: any) => Number(s.views ?? s.video?.views ?? 0)));
     const compact = (v: number) => v >= 1000 ? `${(v / 1000).toFixed(1)}K` : `${v}`;
-    const vodUrlOf = (v: any) => `https://kick.com/${CHANNEL_SLUG}/videos/${v.id}`;
+    const vodUrlOf = (v: any) => `https://kick.com/${CHANNEL_SLUG}/videos/${vodUuidOf(v)}`;
     const catTags: string[] = [...new Set((data.categories || []).flatMap((c: any) => c.tags || []))].slice(0, 4) as string[];
     const L = {
         views: lang === 'en' ? 'VIEWS' : 'المشاهدات',
@@ -336,10 +337,11 @@ const LastSessionReport: React.FC<{ lang: Language; data: any; clips: any[]; pas
                                     {compact(views)}
                                 </span>
                             </a>
-                            <span className="mt-3 w-full min-h-[48px] flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-[#F0DDAE] via-[#C9A24B] to-[#8A6A3A] text-black font-black text-sm shadow-[0_12px_30px_-10px_rgba(201,162,75,0.6)] active:scale-[0.98] transition-transform">
+                            <a href={vodUrl} target="_blank" rel="noopener noreferrer"
+                                className="mt-3 w-full min-h-[48px] flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-[#F0DDAE] via-[#C9A24B] to-[#8A6A3A] text-black font-black text-sm shadow-[0_12px_30px_-10px_rgba(201,162,75,0.6)] hover:brightness-110 active:scale-[0.98] transition-all">
                                 {L.watch}
                                 <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>
-                            </span>
+                            </a>
                         </div>
 
                         <div className="flex-1 min-w-0 w-full">
@@ -412,35 +414,6 @@ const LastSessionReport: React.FC<{ lang: Language; data: any; clips: any[]; pas
                             )}
                         </div>
                     </div>
-
-                    {clips && clips.length > 0 && (
-                        <div className="mt-8 md:mt-10 pt-7 border-t border-white/[0.07] animate-fade-in-up" style={{ animationDelay: '680ms' }}>
-                            <div className="flex items-center gap-2.5 mb-5">
-                                <span className="w-2 h-2 rounded-full bg-[#C9A24B] shadow-[0_0_10px_rgba(201,162,75,0.8)]" />
-                                <span className="text-[11px] font-black tracking-[0.25em] text-white/40 uppercase">{t.highlights}</span>
-                            </div>
-                            <div className="grid grid-cols-3 gap-2 md:gap-4">
-                                {clips.slice(0, 3).map((clip: any, i: number) => (
-                                    <a key={clip.id || i} href={`https://kick.com/${CHANNEL_SLUG}?clip=${clip.id}`} target="_blank" rel="noopener noreferrer"
-                                        className="group relative aspect-video rounded-xl md:rounded-2xl overflow-hidden border border-white/10 bg-black hover:border-[#C9A24B]/60 hover:-translate-y-1 transition-all duration-300">
-                                        <img src={clip.thumbnail_url || clip.thumbnail?.url || PC_BACKGROUND} alt={clip.title} loading="lazy"
-                                            className="w-full h-full object-cover opacity-70 group-hover:opacity-100 group-hover:scale-105 transition-all duration-500" />
-                                        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/10 to-transparent" />
-                                        <span className="absolute top-1.5 start-1.5 w-5 h-5 md:w-6 md:h-6 rounded-lg bg-black/70 border border-white/15 text-white/80 text-[9px] md:text-[10px] font-black flex items-center justify-center backdrop-blur" dir="ltr">{i + 1}</span>
-                                        <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                                            <span className="w-9 h-9 md:w-11 md:h-11 rounded-full bg-[#C9A24B]/25 backdrop-blur border border-[#C9A24B]/60 flex items-center justify-center">
-                                                <svg className="w-4 h-4 md:w-5 md:h-5 text-white fill-current" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>
-                                            </span>
-                                        </div>
-                                        <div className="absolute bottom-0 inset-x-0 p-2 md:p-3">
-                                            <p className="text-[8px] md:text-[11px] font-bold text-white truncate">{clip.title}</p>
-                                            <p className="text-[7px] md:text-[10px] text-white/45 font-medium" dir="ltr">{clip.view_count || 0} {lang === 'en' ? 'views' : 'مشاهدة'}</p>
-                                        </div>
-                                    </a>
-                                ))}
-                            </div>
-                        </div>
-                    )}
                 </div>
             </div>
         </Reveal>
@@ -793,9 +766,8 @@ export default function App() {
     }));
     const [lastSession, setLastSession] = useState<any>(null);
     const [pastSessions, setPastSessions] = useState<any[]>([]);
-    const [clips, setClips] = useState<any[]>([]);
 
-    // Live social counters — dedicated 5-minute loop + instant cache paint (API-style)
+    // Live social counters — respect localStorage TTL and skip background tabs
     useEffect(() => {
         const apply = (stats: { instagram?: number; tiktok?: number; twitter?: number; youtube?: number }) => {
             setSocialStats(prev => ({
@@ -810,9 +782,10 @@ export default function App() {
         if (cached) apply(cached);
         let dead = false;
         const refreshSocials = () => {
+            if (typeof document !== 'undefined' && document.hidden) return;
             getAllSocialMediaStats().then(stats => { if (!dead) apply(stats); }).catch(() => {});
         };
-        refreshSocials();
+        if (!cached?._fresh) refreshSocials();
         const socialInterval = setInterval(refreshSocials, SOCIAL_TTL_MS);
         return () => { dead = true; clearInterval(socialInterval); };
     }, []);
@@ -824,9 +797,10 @@ export default function App() {
     const [streamInfo, setStreamInfo] = useState({ isLive: false, viewers: 0, title: '', category: '', tags: [] as string[] });
     const t = TRANSLATIONS[lang];
 
-    const fetchKickStatus = useCallback(async () => {
+    const fetchKickStatus = useCallback(async (forceFresh = false) => {
         try {
-            const data = await kickFetch(`https://kick.com/api/v2/channels/${CHANNEL_SLUG}`, true);
+            const hub = await fetchKickHub(forceFresh);
+            const data = hub?.channel?.data || hub?.channel;
             if (data) {
                 const livestreamData = data.livestream || data.live_stream;
                 const isLive = livestreamData && (livestreamData.is_live === true || livestreamData.is_live === 1);
@@ -843,25 +817,28 @@ export default function App() {
                     const count = data.followers_count;
                     setSocialStats(prev => ({ ...prev, 'KICK': count >= 1000 ? `${(count / 1000).toFixed(1)}K` : count.toString() }));
                 }
-                const videosRawDataPromise = kickFetch(`https://kick.com/api/v2/channels/${CHANNEL_SLUG}/videos`, true);
-                const clipsRawDataPromise = kickFetch(`https://kick.com/api/v2/channels/${CHANNEL_SLUG}/clips?limit=5`, true);
-                const [videosRawData, clipsRawData] = await Promise.all([videosRawDataPromise, clipsRawDataPromise]);
+                const videosRawData = hub?.videos?.data || hub?.videos;
                 const videosArray = videosRawData?.videos || (Array.isArray(videosRawData) ? videosRawData : []);
-                if (videosArray?.length > 0) { setLastSession(videosArray[0]); setPastSessions(videosArray.slice(1, 4)); }
-                else {
+                if (videosArray?.length > 0) {
+                    setLastSession(videosArray[0]);
+                    setPastSessions(videosArray.slice(1, 6));
+                } else {
                     const streams = data.previous_livestreams || data.recent_streams || [];
-                    if (streams?.length > 0) { setLastSession(streams[0]); setPastSessions(streams.slice(1, 4)); }
+                    if (streams?.length > 0) {
+                        setLastSession(streams[0]);
+                        setPastSessions(streams.slice(1, 6));
+                    }
                 }
-                const clipsData = clipsRawData?.data || clipsRawData;
-                const clipsArray = clipsData?.clips || (Array.isArray(clipsData) ? clipsData : (clipsData?.data && Array.isArray(clipsData.data) ? clipsData.data : []));
-                setClips((clipsArray || []).slice(0, 3));
             }
         } catch { /* silent */ }
     }, []);
 
     useEffect(() => {
-        fetchKickStatus();
-        const kickInterval = setInterval(fetchKickStatus, 60000);
+        fetchKickStatus(false);
+        const kickInterval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            fetchKickStatus(true);
+        }, 120_000);
         return () => clearInterval(kickInterval);
     }, [fetchKickStatus]);
 
@@ -1054,7 +1031,7 @@ export default function App() {
                         {/* ===== LAST SESSION ===== */}
                         {!streamInfo.isLive && (
                             <section id="archive" className="pt-6 md:pt-8 scroll-mt-28">
-                                <LastSessionReport lang={lang} data={lastSession} clips={clips} past={pastSessions} />
+                                <LastSessionReport lang={lang} data={lastSession} past={pastSessions} />
                             </section>
                         )}
 
@@ -1091,14 +1068,13 @@ export default function App() {
                     {/* AI chat button hidden per request — uncomment to restore */}
                     {/* <Suspense fallback={null}><AIChat lang={lang} /></Suspense> */}
 
-                    {/* ===== SITE SEARCH — clips, full streams, highlights + sections ===== */}
+                    {/* ===== SITE SEARCH — full streams & highlights + sections ===== */}
                     {searchOpen && (
                         <SearchOverlay
                             lang={lang}
-                            clips={clips}
                             videos={[lastSession, ...pastSessions].filter(Boolean)}
                             onClose={() => setSearchOpen(false)}
-                            onRefresh={() => fetchKickStatus()}
+                            onRefresh={() => fetchKickStatus(true)}
                         />
                     )}
 

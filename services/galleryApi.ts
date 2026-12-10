@@ -80,6 +80,30 @@ export async function fetchWall(sort: 'balanced' | 'newest' | 'top' = 'balanced'
   return (j.items || []) as WallItem[];
 }
 
+const COUNT_CACHE_KEY = 'firas_gallery_count_v1';
+const COUNT_TTL_MS = 5 * 60 * 1000;
+
+export async function fetchWallCount(): Promise<number | null> {
+  try {
+    const raw = localStorage.getItem(COUNT_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed?.count === 'number' && Date.now() - parsed.at < COUNT_TTL_MS) {
+        return parsed.count;
+      }
+    }
+  } catch { /* ignore */ }
+
+  const j = await jget('/api/gallery/list?countOnly=1');
+  if (j?.ok && typeof j.count === 'number') {
+    try {
+      localStorage.setItem(COUNT_CACHE_KEY, JSON.stringify({ at: Date.now(), count: j.count }));
+    } catch { /* ignore */ }
+    return j.count;
+  }
+  return null;
+}
+
 /** Read natural dimensions before upload (needed for the balanced masonry math). */
 export function probeDimensions(file: File): Promise<{ w: number | null; h: number | null }> {
   return new Promise((resolve) => {

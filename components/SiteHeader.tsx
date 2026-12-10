@@ -111,8 +111,8 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
     }, [isLive]);
 
     const FALLBACK_TARGETS: Record<string, string[]> = {
-        live: ['archive', 'clips'],
-        archive: ['clips'],
+        live: ['archive', 'videos'],
+        archive: ['videos'],
     };
 
     const resolveTarget = (id: string): HTMLElement | null => {

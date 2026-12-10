@@ -594,7 +594,10 @@ export const GallerySection: React.FC<{ lang: Language }> = ({ lang }) => {
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 45000);
+    const t = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      load();
+    }, 180_000);
     return () => clearInterval(t);
   }, [load]);
 
