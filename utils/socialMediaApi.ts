@@ -100,11 +100,16 @@ export async function getDiscordMembers(invite = 'tmfx'): Promise<number> {
 }
 
 export async function getWhatsAppSubscribers(): Promise<number> {
-  return FALLBACK.whatsapp;
+  try {
+    const j = await fetchJson('/api/social?platform=whatsapp');
+    return num(j?.count) ?? FALLBACK.whatsapp;
+  } catch {
+    return FALLBACK.whatsapp;
+  }
 }
 
 export async function getAllSocialMediaStats(): Promise<SocialMediaStats> {
-  // Fetch CORS-open endpoints directly in browser (0 Vercel CPU) + 1 single cached /api/social?platform=all for TikTok & backup
+  // Fetch CORS-open endpoints directly in browser (0 Vercel CPU) + 1 single cached /api/social?platform=all for TikTok & WhatsApp
   const [directTw, directDc, server] = await Promise.all([
     tryDirectTwitter('vfiras3'),
     tryDirectDiscord('tmfx'),
@@ -115,6 +120,7 @@ export async function getAllSocialMediaStats(): Promise<SocialMediaStats> {
   const discord = directDc ?? num(server?.discord) ?? FALLBACK.discord;
   const tiktok = num(server?.tiktok) ?? FALLBACK.tiktok;
   const youtube = num(server?.youtube) ?? FALLBACK.youtube;
+  const whatsapp = num(server?.whatsapp) ?? FALLBACK.whatsapp;
 
   const stats: SocialMediaStats = {
     instagram: FALLBACK.instagram,
@@ -122,7 +128,7 @@ export async function getAllSocialMediaStats(): Promise<SocialMediaStats> {
     twitter,
     youtube,
     discord,
-    whatsapp: FALLBACK.whatsapp,
+    whatsapp,
   };
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), stats }));

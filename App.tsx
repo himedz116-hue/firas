@@ -814,7 +814,7 @@ export default function App() {
                 ...(stats.twitter ? { 'X': formatFollowerCount(stats.twitter) } : {}),
                 ...(stats.youtube ? { 'YouTube': formatFollowerCount(stats.youtube) } : {}),
                 ...(stats.discord ? { 'Discord': formatFollowerCount(stats.discord) } : {}),
-                'WhatsApp': formatFollowerCount(stats.whatsapp || 43000),
+                ...(stats.whatsapp ? { 'WhatsApp': formatFollowerCount(stats.whatsapp) } : {}),
             }));
         };
         const cached = readSocialCache();

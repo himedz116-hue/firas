@@ -15,6 +15,7 @@ const HANDLES = {
   twitter: 'vfiras3',
   youtube: 'UCD7EpD4o6bw24c5o5vu4hGQ',
   discord: 'tmfx',
+  whatsapp: '0029VadcjLc4Y9lnhHoOAw0a',
 } as const;
 
 type Platform = keyof typeof HANDLES;
@@ -120,16 +121,48 @@ async function getDiscord(): Promise<{ count: number; source: string } | null> {
   return null;
 }
 
+async function getWhatsApp(): Promise<{ count: number; source: string } | null> {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), 6500);
+  try {
+    const r = await fetch(`https://whatsapp.com/channel/${HANDLES.whatsapp}`, {
+      headers: { Accept: 'text/html', 'User-Agent': 'facebookexternalhit/1.1' },
+      signal: c.signal,
+    });
+    if (!r.ok || !r.body) return null;
+    // Read only the <head> chunks (~16KB) and stop early so we never scan 185KB of body HTML
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let head = '';
+    while (head.length < 24576) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      head += dec.decode(value, { stream: true });
+      if (head.includes('</head>') || head.includes('og:description')) break;
+    }
+    await reader.cancel().catch(() => {});
+    const m =
+      head.match(/property="og:description"\s+content="[^"]*?([\d.,]+\s*[KMB]?)\s+followers/i) ||
+      head.match(/Join\s+([\d.,]+\s*[KMB]?)\s+followers/i);
+    const n = m ? parseCompact(m[1]) : null;
+    if (n) return { count: n, source: 'whatsapp_og' };
+  } catch {} finally {
+    clearTimeout(t);
+  }
+  return null;
+}
+
 export default async function handler(request: Request) {
   const { searchParams } = new URL(request.url);
   const rawPlatform = (searchParams.get('platform') || '').toLowerCase();
 
   if (rawPlatform === 'all') {
-    const [tiktok, youtube, twitter, discord] = await Promise.all([
+    const [tiktok, youtube, twitter, discord, whatsapp] = await Promise.all([
       getTikTok(),
       getYouTube(),
       getTwitter(),
       getDiscord(),
+      getWhatsApp(),
     ]);
     return new Response(
       JSON.stringify({
@@ -138,13 +171,14 @@ export default async function handler(request: Request) {
         youtube: youtube?.count ?? null,
         twitter: twitter?.count ?? null,
         discord: discord?.count ?? null,
+        whatsapp: whatsapp?.count ?? null,
         updatedAt: new Date().toISOString(),
       }),
       {
         status: 200,
         headers: {
           'Content-Type': 'application/json',
-          'Cache-Control': 'public, max-age=120, s-maxage=300, stale-while-revalidate=1800',
+          'Cache-Control': 'public, max-age=180, s-maxage=600, stale-while-revalidate=1800',
         },
       },
     );
@@ -152,7 +186,7 @@ export default async function handler(request: Request) {
 
   const platform = rawPlatform as Platform;
   if (!platform || !(platform in HANDLES)) {
-    return new Response(JSON.stringify({ error: 'Use ?platform=all|tiktok|youtube|twitter|discord' }), {
+    return new Response(JSON.stringify({ error: 'Use ?platform=all|tiktok|youtube|twitter|discord|whatsapp' }), {
       status: 400,
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=60, s-maxage=300' },
     });
@@ -163,6 +197,7 @@ export default async function handler(request: Request) {
     youtube: getYouTube,
     twitter: getTwitter,
     discord: getDiscord,
+    whatsapp: getWhatsApp,
   };
 
   const res = await loaders[platform]();

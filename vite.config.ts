@@ -775,7 +775,7 @@ export default defineConfig(({ mode }) => {
             if (req.url && req.url.startsWith('/api/social')) {
               const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
               const platform = (url.searchParams.get('platform') || '').toLowerCase();
-              const HANDLES: Record<string, string> = { tiktok: 'vfiras3', twitter: 'vfiras3', youtube: 'UCD7EpD4o6bw24c5o5vu4hGQ', discord: 'tmfx' };
+              const HANDLES: Record<string, string> = { tiktok: 'vfiras3', twitter: 'vfiras3', youtube: 'UCD7EpD4o6bw24c5o5vu4hGQ', discord: 'tmfx', whatsapp: '0029VadcjLc4Y9lnhHoOAw0a' };
               const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
               const MIXERNO_HEADERS = { Origin: 'https://mixerno.space', Referer: 'https://mixerno.space/' };
               const parseCompact = (input: any): number | null => {
@@ -839,22 +839,48 @@ export default defineConfig(({ mode }) => {
                 } catch {}
                 return null;
               };
+              const getWhatsApp = async () => {
+                const c = new AbortController();
+                const t = setTimeout(() => c.abort(), 6500);
+                try {
+                  const r = await fetch(`https://whatsapp.com/channel/${HANDLES.whatsapp}`, {
+                    headers: { Accept: 'text/html', 'User-Agent': 'facebookexternalhit/1.1' },
+                    signal: c.signal,
+                  });
+                  if (!r.ok || !r.body) return null;
+                  const reader = r.body.getReader();
+                  const dec = new TextDecoder();
+                  let head = '';
+                  while (head.length < 24576) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    head += dec.decode(value, { stream: true });
+                    if (head.includes('</head>') || head.includes('og:description')) break;
+                  }
+                  await reader.cancel().catch(() => {});
+                  const m = head.match(/property="og:description"\s+content="[^"]*?([\d.,]+\s*[KMB]?)\s+followers/i)
+                    || head.match(/Join\s+([\d.,]+\s*[KMB]?)\s+followers/i);
+                  const n = m ? parseCompact(m[1]) : null;
+                  if (n) return { count: n, source: 'whatsapp_og' };
+                } catch {} finally { clearTimeout(t); }
+                return null;
+              };
 
               res.setHeader('Content-Type', 'application/json');
               res.setHeader('Access-Control-Allow-Origin', '*');
               if (platform === 'all') {
-                const [tiktok, youtube, twitter, discord] = await Promise.all([getTikTok(), getYouTube(), getTwitter(), getDiscord()]);
+                const [tiktok, youtube, twitter, discord, whatsapp] = await Promise.all([getTikTok(), getYouTube(), getTwitter(), getDiscord(), getWhatsApp()]);
                 res.statusCode = 200;
-                res.end(JSON.stringify({ ok: true, tiktok: tiktok?.count ?? null, youtube: youtube?.count ?? null, twitter: twitter?.count ?? null, discord: discord?.count ?? null, updatedAt: new Date().toISOString() }));
+                res.end(JSON.stringify({ ok: true, tiktok: tiktok?.count ?? null, youtube: youtube?.count ?? null, twitter: twitter?.count ?? null, discord: discord?.count ?? null, whatsapp: whatsapp?.count ?? null, updatedAt: new Date().toISOString() }));
                 return;
               }
               if (!HANDLES[platform]) {
                 res.statusCode = 400;
-                res.end(JSON.stringify({ error: 'Use ?platform=all|tiktok|youtube|twitter|discord' }));
+                res.end(JSON.stringify({ error: 'Use ?platform=all|tiktok|youtube|twitter|discord|whatsapp' }));
                 return;
               }
               const loaders: Record<string, () => Promise<{ count: number; source: string } | null>> = {
-                tiktok: getTikTok, youtube: getYouTube, twitter: getTwitter, discord: getDiscord,
+                tiktok: getTikTok, youtube: getYouTube, twitter: getTwitter, discord: getDiscord, whatsapp: getWhatsApp,
               };
               const result = await loaders[platform]();
               if (result) {
