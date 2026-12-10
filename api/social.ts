@@ -144,7 +144,7 @@ export default async function handler(request: Request) {
         status: 200,
         headers: {
           'Content-Type': 'application/json',
-          'Cache-Control': 'public, max-age=180, s-maxage=900, stale-while-revalidate=3600',
+          'Cache-Control': 'public, max-age=120, s-maxage=300, stale-while-revalidate=1800',
         },
       },
     );
@@ -173,7 +173,7 @@ export default async function handler(request: Request) {
         status: 200,
         headers: {
           'Content-Type': 'application/json',
-          'Cache-Control': 'public, max-age=180, s-maxage=900, stale-while-revalidate=3600',
+          'Cache-Control': 'public, max-age=120, s-maxage=300, stale-while-revalidate=1800',
         },
       },
     );

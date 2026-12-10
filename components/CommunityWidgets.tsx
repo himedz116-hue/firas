@@ -334,7 +334,7 @@ const CLAN_ORANGE_DEEP = '#E04E00';
 
 export const YoutubeWidget: React.FC<CommunityWidgetsProps> = ({ lang }) => {
    const [video, setVideo] = useState<YoutubeData | null>(null);
-   const [subs, setSubs] = useState<string>('111K');
+   const [subs, setSubs] = useState<string>('128.9K+');
    const [loading, setLoading] = useState(true);
    const { ref, tilt, move, leave } = useTilt(5);
    const isRTL = lang === 'ar';
@@ -392,7 +392,12 @@ export const YoutubeWidget: React.FC<CommunityWidgetsProps> = ({ lang }) => {
          try {
             const statsRes = await fetch(`https://pipedapi.kavin.rocks/channel/${channelId}`);
             const statsData = await statsRes.json();
-            if (!dead && statsData.subscriberCount) setSubs(fmtSubs(statsData.subscriberCount));
+            if (!dead && statsData.subscriberCount) { setSubs(fmtSubs(statsData.subscriberCount)); return; }
+         } catch {}
+         // 3) Server API fallback
+         try {
+            const srv = await fetch('/api/social?platform=youtube').then(r => r.json());
+            if (!dead && typeof srv?.count === 'number' && srv.count > 0) setSubs(fmtSubs(srv.count));
          } catch (err) {
             console.warn('Subscriber fetch failed, using fallback:', err);
          }

@@ -824,7 +824,8 @@ export default function App() {
             if (typeof document !== 'undefined' && document.hidden) return;
             getAllSocialMediaStats().then(stats => { if (!dead) apply(stats); }).catch(() => {});
         };
-        if (!cached?._fresh) refreshSocials();
+        // Paint cached numbers immediately, then always sync live counts on load (CDN-cached + direct CORS)
+        refreshSocials();
         const socialInterval = setInterval(refreshSocials, SOCIAL_TTL_MS);
         return () => { dead = true; clearInterval(socialInterval); };
     }, []);

@@ -23,7 +23,7 @@ export const FALLBACK = {
 };
 
 const CACHE_KEY = 'firas_social_cache_v3';
-export const SOCIAL_TTL_MS = 15 * 60 * 1000;
+export const SOCIAL_TTL_MS = 5 * 60 * 1000;
 
 async function fetchJson(url: string, timeoutMs = 7000): Promise<any> {
   const controller = new AbortController();
