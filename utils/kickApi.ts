@@ -93,14 +93,15 @@ export interface KickHubBundle {
   channel: any | null;
   leaderboards: any | null;
   videos: any | null;
+  clips: any | null;
 }
 
 /**
- * Fetches channel live info, gift leaderboards, and past VODs in ONE server invocation.
+ * Fetches channel live info, gift leaderboards, past VODs, and clips in ONE server invocation.
  * Shared across App.tsx and StatsSection.tsx via in-flight deduplication + 90s cache.
  */
 export async function fetchKickHub(forceFresh = false, ttlMs = 90_000): Promise<KickHubBundle | null> {
-  const cacheKey = 'bundle_hub';
+  const cacheKey = 'bundle_hub_v2';
   if (!forceFresh) {
     const cached = readLocal(cacheKey, ttlMs);
     if (cached) return cached;
@@ -112,11 +113,12 @@ export async function fetchKickHub(forceFresh = false, ttlMs = 90_000): Promise<
   const task = (async () => {
     try {
       const res = await fetchProxyJson('/api/kick?bundle=hub');
-      if (res?.ok && (res.channel || res.leaderboards || res.videos)) {
+      if (res?.ok && (res.channel || res.leaderboards || res.videos || res.clips)) {
         const bundle: KickHubBundle = {
           channel: res.channel ?? null,
           leaderboards: res.leaderboards ?? null,
           videos: res.videos ?? null,
+          clips: res.clips ?? null,
         };
         writeLocal(cacheKey, bundle);
         return bundle;

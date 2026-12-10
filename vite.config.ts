@@ -773,15 +773,15 @@ export default defineConfig(({ mode }) => {
               return;
             }
             if (req.url && req.url.startsWith('/api/social')) {
-              // ---- /api/social : عدّادات التواصل الحية محلياً (مرآة api/social.ts) ----
               const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
               const platform = (url.searchParams.get('platform') || '').toLowerCase();
-              const HANDLES: Record<string, string> = { tiktok: 'vfiras3', instagram: 'vfiras3', twitter: 'vfiras3', youtube: 'UCD7EpD4o6bw24c5o5vu4hGQ' };
+              const HANDLES: Record<string, string> = { tiktok: 'vfiras3', twitter: 'vfiras3', youtube: 'UCD7EpD4o6bw24c5o5vu4hGQ', discord: 'tmfx' };
               const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+              const MIXERNO_HEADERS = { Origin: 'https://mixerno.space', Referer: 'https://mixerno.space/' };
               const parseCompact = (input: any): number | null => {
                 if (typeof input === 'number' && Number.isFinite(input)) return Math.round(input);
-                const s = String(input ?? '').replace(/,/g, '').trim();
-                const m = s.match(/([\d.]+)\s*([KMB])?/i);
+                const str = String(input ?? '').replace(/,/g, '').trim();
+                const m = str.match(/([\d.]+)\s*([KMB])?/i);
                 if (!m) return null;
                 let n = parseFloat(m[1]);
                 if (!Number.isFinite(n)) return null;
@@ -790,158 +790,79 @@ export default defineConfig(({ mode }) => {
                 const out = Math.round(n);
                 return out > 0 ? out : null;
               };
-              const jget = async (u: string, timeoutMs = 12000) => {
+              const jget = async (u: string, extra: Record<string, string> = {}, timeoutMs = 8000) => {
                 const controller = new AbortController();
                 const timer = setTimeout(() => controller.abort(), timeoutMs);
                 try {
-                  const r = await fetch(u, { headers: { Accept: 'application/json', 'User-Agent': UA }, signal: controller.signal });
+                  const r = await fetch(u, { headers: { Accept: 'application/json', 'User-Agent': UA, ...extra }, signal: controller.signal });
                   if (!r.ok) throw new Error(`HTTP ${r.status}`);
                   return await r.json();
                 } finally { clearTimeout(timer); }
               };
-              const tget = async (u: string, timeoutMs = 12000) => {
-                const controller = new AbortController();
-                const timer = setTimeout(() => controller.abort(), timeoutMs);
+              const getTikTok = async () => {
                 try {
-                  const r = await fetch(u, { headers: { Accept: 'text/html', 'User-Agent': UA }, signal: controller.signal });
-                  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-                  return await r.text();
-                } finally { clearTimeout(timer); }
+                  const d: any = await jget(`https://mixerno.space/api/tiktok-user-counter/user/${HANDLES.tiktok}`, MIXERNO_HEADERS);
+                  const entry = Array.isArray(d?.counts) ? d.counts.find((c: any) => c?.value === 'followers') : null;
+                  const n = parseCompact(entry?.count);
+                  if (n) return { count: n, source: 'mixerno_tiktok' };
+                } catch {}
+                return null;
               };
-              const tryFirst = async (fns: Array<() => Promise<{ count: number; source: string }>>) => {
-                let last = 'failed';
-                for (const fn of fns) {
-                  try { return await fn(); } catch (e: any) { last = e?.message || 'failed'; }
-                }
-                throw new Error(last);
+              const getYouTube = async () => {
+                try {
+                  const d: any = await jget(`https://mixerno.space/api/youtube-channel-counter/user/${HANDLES.youtube}`, MIXERNO_HEADERS);
+                  const entry = Array.isArray(d?.counts) ? d.counts.find((c: any) => c?.value === 'subscribers') : null;
+                  const n = parseCompact(entry?.count);
+                  if (n) return { count: n, source: 'mixerno_yt' };
+                } catch {}
+                return null;
               };
-              try {
-                if (platform === 'all') {
-                  const safeOne = async (fn: () => Promise<{ count: number; source: string }>) => {
-                    try { return (await fn()).count; } catch { return null; }
-                  };
-                  const [tiktok, youtube, twitter] = await Promise.all([
-                    safeOne(() => tryFirst([
-                      async () => {
-                        const d: any = await jget(`https://user.tikmatrix.com/api/user?username=${HANDLES.tiktok}`);
-                        const n = parseCompact(d?.stats?.Followers);
-                        if (!n) throw new Error('empty');
-                        return { count: n, source: 'tikmatrix' };
-                      },
-                      async () => {
-                        const d: any = await jget(`https://countik.com/api/tiktok/@${HANDLES.tiktok}`);
-                        const n = parseCompact(d?.followerCount ?? d?.followers ?? d?.follower_count);
-                        if (!n) throw new Error('empty');
-                        return { count: n, source: 'countik' };
-                      },
-                    ])),
-                    safeOne(() => tryFirst([
-                      async () => {
-                        const d: any = await jget(`https://mixerno.space/api/youtube-channel-counter/user/${HANDLES.youtube}`);
-                        const entry = Array.isArray(d?.counts) ? d.counts.find((c: any) => c?.value === 'subscribers') : null;
-                        const n = parseCompact(entry?.count);
-                        if (!n) throw new Error('empty');
-                        return { count: n, source: 'mixerno' };
-                      },
-                      async () => {
-                        const d: any = await jget(`https://pipedapi.kavin.rocks/channel/${HANDLES.youtube}`);
-                        const n = parseCompact(d?.subscriberCount);
-                        if (!n) throw new Error('empty');
-                        return { count: n, source: 'piped' };
-                      },
-                    ])),
-                    safeOne(() => tryFirst([
-                      async () => {
-                        const d: any = await jget(`https://api.fxtwitter.com/${HANDLES.twitter}`);
-                        const n = parseCompact(d?.user?.followers);
-                        if (!n) throw new Error('empty');
-                        return { count: n, source: 'fxtwitter' };
-                      },
-                    ])),
-                  ]);
-                  res.setHeader('Content-Type', 'application/json');
-                  res.setHeader('Access-Control-Allow-Origin', '*');
-                  res.statusCode = 200;
-                  res.end(JSON.stringify({ ok: true, tiktok, youtube, twitter, updatedAt: new Date().toISOString() }));
-                  return;
-                }
-                if (!HANDLES[platform]) {
-                  res.statusCode = 400;
-                  res.end(JSON.stringify({ error: 'Use ?platform=tiktok|instagram|youtube|twitter' }));
-                  return;
-                }
-                let result: { count: number; source: string };
-                if (platform === 'tiktok') {
-                  result = await tryFirst([
-                    async () => {
-                      const d: any = await jget(`https://user.tikmatrix.com/api/user?username=${HANDLES.tiktok}`);
-                      const n = parseCompact(d?.stats?.Followers);
-                      if (!n) throw new Error('empty');
-                      return { count: n, source: 'tikmatrix' };
-                    },
-                    async () => {
-                      const d: any = await jget(`https://countik.com/api/tiktok/@${HANDLES.tiktok}`);
-                      const n = parseCompact(d?.followerCount ?? d?.followers ?? d?.follower_count);
-                      if (!n) throw new Error('empty');
-                      return { count: n, source: 'countik' };
-                    },
-                  ]);
-                } else if (platform === 'youtube') {
-                  result = await tryFirst([
-                    async () => {
-                      const d: any = await jget(`https://mixerno.space/api/youtube-channel-counter/user/${HANDLES.youtube}`);
-                      const entry = Array.isArray(d?.counts) ? d.counts.find((c: any) => c?.value === 'subscribers') : null;
-                      const n = parseCompact(entry?.count);
-                      if (!n) throw new Error('empty');
-                      return { count: n, source: 'mixerno' };
-                    },
-                    async () => {
-                      const d: any = await jget(`https://pipedapi.kavin.rocks/channel/${HANDLES.youtube}`);
-                      const n = parseCompact(d?.subscriberCount);
-                      if (!n) throw new Error('empty');
-                      return { count: n, source: 'piped' };
-                    },
-                  ]);
-                } else if (platform === 'twitter') {
-                  result = await tryFirst([
-                    async () => {
-                      const d: any = await jget(`https://api.fxtwitter.com/${HANDLES.twitter}`);
-                      const n = parseCompact(d?.user?.followers);
-                      if (!n) throw new Error('empty');
-                      return { count: n, source: 'fxtwitter' };
-                    },
-                    async () => {
-                      const d: any = await jget(`https://cdn.syndication.twimg.com/widgets/followbutton/info.json?screen_names=${HANDLES.twitter}`);
-                      const n = parseCompact(Array.isArray(d) ? d[0]?.followers_count : d?.followers_count);
-                      if (!n) throw new Error('empty');
-                      return { count: n, source: 'syndication' };
-                    },
-                  ]);
-                } else {
-                  result = await tryFirst([
-                    async () => {
-                      const d: any = await jget(`https://i.instagram.com/api/v1/users/web_profile_info/?username=${HANDLES.instagram}`);
-                      const n = parseCompact(d?.data?.user?.edge_followed_by?.count);
-                      if (!n) throw new Error('empty');
-                      return { count: n, source: 'web_profile_info' };
-                    },
-                    async () => {
-                      const html = await tget(`https://www.instagram.com/${HANDLES.instagram}/`);
-                      const og = html.match(/property="og:description"\s+content="([^"]+)"/)?.[1] || '';
-                      const m = og.match(/([\d.,]+[KMB]?)\s+Followers/i);
-                      const n = m ? parseCompact(m[1]) : null;
-                      if (!n) throw new Error('empty');
-                      return { count: n, source: 'og_description' };
-                    },
-                  ]);
-                }
-                res.setHeader('Content-Type', 'application/json');
-                res.setHeader('Access-Control-Allow-Origin', '*');
+              const getTwitter = async () => {
+                try {
+                  const d: any = await jget(`https://api.fxtwitter.com/${HANDLES.twitter}`);
+                  const n = parseCompact(d?.user?.followers);
+                  if (n) return { count: n, source: 'fxtwitter' };
+                } catch {}
+                try {
+                  const d: any = await jget(`https://mixerno.space/api/twitter-user-counter/user/${HANDLES.twitter}`, MIXERNO_HEADERS);
+                  const entry = Array.isArray(d?.counts) ? d.counts.find((c: any) => c?.value === 'followers') : null;
+                  const n = parseCompact(entry?.count);
+                  if (n) return { count: n, source: 'mixerno_twitter' };
+                } catch {}
+                return null;
+              };
+              const getDiscord = async () => {
+                try {
+                  const d: any = await jget(`https://discord.com/api/v10/invites/${HANDLES.discord}?with_counts=true`);
+                  const n = parseCompact(d?.approximate_member_count);
+                  if (n) return { count: n, source: 'discord_invite' };
+                } catch {}
+                return null;
+              };
+
+              res.setHeader('Content-Type', 'application/json');
+              res.setHeader('Access-Control-Allow-Origin', '*');
+              if (platform === 'all') {
+                const [tiktok, youtube, twitter, discord] = await Promise.all([getTikTok(), getYouTube(), getTwitter(), getDiscord()]);
+                res.statusCode = 200;
+                res.end(JSON.stringify({ ok: true, tiktok: tiktok?.count ?? null, youtube: youtube?.count ?? null, twitter: twitter?.count ?? null, discord: discord?.count ?? null, updatedAt: new Date().toISOString() }));
+                return;
+              }
+              if (!HANDLES[platform]) {
+                res.statusCode = 400;
+                res.end(JSON.stringify({ error: 'Use ?platform=all|tiktok|youtube|twitter|discord' }));
+                return;
+              }
+              const loaders: Record<string, () => Promise<{ count: number; source: string } | null>> = {
+                tiktok: getTikTok, youtube: getYouTube, twitter: getTwitter, discord: getDiscord,
+              };
+              const result = await loaders[platform]();
+              if (result) {
                 res.statusCode = 200;
                 res.end(JSON.stringify({ platform, ...result, updatedAt: new Date().toISOString() }));
-              } catch (err: any) {
+              } else {
                 res.statusCode = 502;
-                res.end(JSON.stringify({ platform, count: null, error: err.message || 'failed' }));
+                res.end(JSON.stringify({ platform, count: null, error: 'unavailable' }));
               }
               return;
             }
@@ -965,15 +886,26 @@ export default defineConfig(({ mode }) => {
               };
 
               if (bundle === 'hub') {
-                const [channel, leaderboards, videos] = await Promise.all([
+                const [channel, leaderboards, v1Videos, v1Clips] = await Promise.all([
                   safeJson('https://kick.com/api/v2/channels/firas'),
                   safeJson('https://kick.com/api/v2/channels/firas/leaderboards'),
-                  safeJson('https://kick.com/api/v2/channels/firas/videos'),
+                  safeJson('https://web.kick.com/api/v1/channels/5976349/videos'),
+                  safeJson('https://web.kick.com/api/v1/channels/5976349/clips'),
                 ]);
+                let videos = Array.isArray(v1Videos?.data) ? v1Videos.data : null;
+                if (!videos) {
+                  const v2v = await safeJson('https://kick.com/api/v2/channels/firas/videos');
+                  videos = Array.isArray(v2v) ? v2v : Array.isArray(v2v?.videos) ? v2v.videos : null;
+                }
+                let clips = Array.isArray(v1Clips?.data?.clips) ? v1Clips.data.clips : null;
+                if (!clips) {
+                  const v2c = await safeJson('https://kick.com/api/v2/channels/firas/clips');
+                  clips = Array.isArray(v2c?.clips) ? v2c.clips : Array.isArray(v2c) ? v2c : null;
+                }
                 res.setHeader('Content-Type', 'application/json');
                 res.setHeader('Access-Control-Allow-Origin', '*');
-                res.statusCode = (!channel && !leaderboards && !videos) ? 502 : 200;
-                res.end(JSON.stringify({ ok: Boolean(channel || leaderboards || videos), channel, leaderboards, videos }));
+                res.statusCode = (!channel && !leaderboards && !videos && !clips) ? 502 : 200;
+                res.end(JSON.stringify({ ok: Boolean(channel || leaderboards || videos || clips), channel, leaderboards, videos, clips }));
                 return;
               }
 

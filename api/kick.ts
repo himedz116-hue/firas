@@ -3,7 +3,7 @@
 //   1) Streaming pass-through responses (no unnecessary JSON.parse/stringify)
 //   2) Caching BOTH successes and upstream errors on Vercel Edge CDN
 //   3) Providing batched endpoints (?bundle=hub | ?bundle=botrix) to turn 20+ calls into 1
-//   4) Enforcing an explicit upstream hostname allowlist
+//   4) Using web.kick.com/api/v1 for real working VOD UUIDs & Clips + fallback to v2
 
 export const config = {
   runtime: 'edge',
@@ -12,6 +12,7 @@ export const config = {
 const ALLOWED_HOSTS = new Set([
   'kick.com',
   'www.kick.com',
+  'web.kick.com',
   'botrix.live',
   'api.fxtwitter.com',
   'streamlabs.com',
@@ -25,6 +26,7 @@ const UPSTREAM_HEADERS = {
 };
 
 const CHANNEL_SLUG = 'firas';
+const CHANNEL_ID_FALLBACK = 5976349;
 
 async function fetchWithTimeout(url: string, timeoutMs = 9000): Promise<Response> {
   const controller = new AbortController();
@@ -56,11 +58,10 @@ function cacheHeaderFor(targetUrl: string): string {
   if (targetUrl.includes('botrix.live')) {
     return 'public, max-age=60, s-maxage=300, stale-while-revalidate=900';
   }
-  if (targetUrl.includes('/videos') || targetUrl.includes('/leaderboards')) {
+  if (targetUrl.includes('/videos') || targetUrl.includes('/clips') || targetUrl.includes('/leaderboards')) {
     return 'public, max-age=60, s-maxage=300, stale-while-revalidate=900';
   }
   if (targetUrl.includes('/api/v2/channels/') && !targetUrl.endsWith(`/${CHANNEL_SLUG}`)) {
-    // Individual chatter profiles change slowly
     return 'public, max-age=120, s-maxage=1800, stale-while-revalidate=3600';
   }
   return 'public, max-age=30, s-maxage=90, stale-while-revalidate=300';
@@ -78,13 +79,27 @@ function jsonResponse(body: unknown, status: number, cacheControl: string): Resp
 }
 
 async function handleHubBundle(): Promise<Response> {
-  const [channel, leaderboards, videos] = await Promise.all([
+  // Fetch v2 channel + leaderboards first (and web.kick v1 videos/clips using known channel id in parallel!)
+  const [channel, leaderboards, v1Videos, v1Clips] = await Promise.all([
     fetchJsonSafe(`https://kick.com/api/v2/channels/${CHANNEL_SLUG}`),
     fetchJsonSafe(`https://kick.com/api/v2/channels/${CHANNEL_SLUG}/leaderboards`),
-    fetchJsonSafe(`https://kick.com/api/v2/channels/${CHANNEL_SLUG}/videos`),
+    fetchJsonSafe(`https://web.kick.com/api/v1/channels/${CHANNEL_ID_FALLBACK}/videos`),
+    fetchJsonSafe(`https://web.kick.com/api/v1/channels/${CHANNEL_ID_FALLBACK}/clips`),
   ]);
 
-  if (!channel && !leaderboards && !videos) {
+  let videos = Array.isArray(v1Videos?.data) ? v1Videos.data : null;
+  if (!videos) {
+    const v2Videos = await fetchJsonSafe(`https://kick.com/api/v2/channels/${CHANNEL_SLUG}/videos`);
+    videos = Array.isArray(v2Videos) ? v2Videos : Array.isArray(v2Videos?.videos) ? v2Videos.videos : null;
+  }
+
+  let clips = Array.isArray(v1Clips?.data?.clips) ? v1Clips.data.clips : null;
+  if (!clips) {
+    const v2Clips = await fetchJsonSafe(`https://kick.com/api/v2/channels/${CHANNEL_SLUG}/clips`);
+    clips = Array.isArray(v2Clips?.clips) ? v2Clips.clips : Array.isArray(v2Clips) ? v2Clips : null;
+  }
+
+  if (!channel && !leaderboards && !videos && !clips) {
     return jsonResponse(
       { ok: false, error: 'upstream_unavailable' },
       502,
@@ -93,7 +108,7 @@ async function handleHubBundle(): Promise<Response> {
   }
 
   return jsonResponse(
-    { ok: true, channel, leaderboards, videos, updatedAt: new Date().toISOString() },
+    { ok: true, channel, leaderboards, videos, clips, updatedAt: new Date().toISOString() },
     200,
     'public, max-age=45, s-maxage=120, stale-while-revalidate=600',
   );
@@ -192,7 +207,6 @@ export default async function handler(request: Request): Promise<Response> {
     const apiResponse = await fetchWithTimeout(parsed.toString(), 9500);
 
     if (!apiResponse.ok) {
-      // Do not read large Cloudflare HTML error bodies into memory; cache errors briefly to stop storms
       await apiResponse.body?.cancel().catch(() => {});
       return jsonResponse(
         { error: `Upstream HTTP ${apiResponse.status}` },
@@ -201,7 +215,6 @@ export default async function handler(request: Request): Promise<Response> {
       );
     }
 
-    // Stream raw upstream JSON straight through — avoids CPU-heavy parse + stringify
     return new Response(apiResponse.body, {
       status: 200,
       headers: {

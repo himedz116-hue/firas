@@ -1,9 +1,7 @@
 // Vercel Edge Function — Live Social Counters API
-// GET /api/social?platform=all|tiktok|instagram|youtube|twitter
-// Optimizations:
-//   - Supports ?platform=all (1 invocation instead of 4)
-//   - Avoids heavy full-HTML Instagram scraping (which is login-walled)
-//   - Long CDN cache (15m s-maxage + 1h SWR, and 5m cache on upstream errors)
+// GET /api/social?platform=all|tiktok|youtube|twitter|discord
+// Uses verified live endpoints (Mixerno with Origin/Referer, FixTweet, Discord Invite)
+// Long CDN cache (15m s-maxage + 1h SWR, and 5m cache on errors) to keep CPU near zero.
 
 export const config = {
   runtime: 'edge',
@@ -14,19 +12,24 @@ const UA =
 
 const HANDLES = {
   tiktok: 'vfiras3',
-  instagram: 'vfiras3',
   twitter: 'vfiras3',
-  youtube: 'UCD7EpD4o6bw24c5o5vu4hGQ', // Level One Clan (Firas clan)
+  youtube: 'UCD7EpD4o6bw24c5o5vu4hGQ',
+  discord: 'tmfx',
 } as const;
 
 type Platform = keyof typeof HANDLES;
 
-async function fetchJson(url: string, timeoutMs = 6500): Promise<any> {
+async function fetchJson(url: string, extraHeaders: Record<string, string> = {}, timeoutMs = 6500): Promise<any> {
   const c = new AbortController();
   const t = setTimeout(() => c.abort(), timeoutMs);
   try {
     const r = await fetch(url, {
-      headers: { Accept: 'application/json', 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9' },
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': UA,
+        'Accept-Language': 'en-US,en;q=0.9',
+        ...extraHeaders,
+      },
       signal: c.signal,
     });
     if (!r.ok) {
@@ -54,26 +57,33 @@ function parseCompact(input: unknown): number | null {
   return out > 0 ? out : null;
 }
 
+const MIXERNO_HEADERS = {
+  Origin: 'https://mixerno.space',
+  Referer: 'https://mixerno.space/',
+};
+
 async function getTikTok(): Promise<{ count: number; source: string } | null> {
   try {
-    const d = await fetchJson(`https://user.tikmatrix.com/api/user?username=${HANDLES.tiktok}`);
-    const n = parseCompact(d?.stats?.Followers);
-    if (n) return { count: n, source: 'tikmatrix' };
-  } catch {}
-  try {
-    const d = await fetchJson(`https://countik.com/api/tiktok/@${HANDLES.tiktok}`);
-    const n = parseCompact(d?.followerCount ?? d?.followers ?? d?.follower_count);
-    if (n) return { count: n, source: 'countik' };
+    const d = await fetchJson(
+      `https://mixerno.space/api/tiktok-user-counter/user/${HANDLES.tiktok}`,
+      MIXERNO_HEADERS,
+    );
+    const entry = Array.isArray(d?.counts) ? d.counts.find((c: any) => c?.value === 'followers') : null;
+    const n = parseCompact(entry?.count);
+    if (n) return { count: n, source: 'mixerno_tiktok' };
   } catch {}
   return null;
 }
 
 async function getYouTube(): Promise<{ count: number; source: string } | null> {
   try {
-    const d = await fetchJson(`https://mixerno.space/api/youtube-channel-counter/user/${HANDLES.youtube}`);
+    const d = await fetchJson(
+      `https://mixerno.space/api/youtube-channel-counter/user/${HANDLES.youtube}`,
+      MIXERNO_HEADERS,
+    );
     const entry = Array.isArray(d?.counts) ? d.counts.find((c: any) => c?.value === 'subscribers') : null;
     const n = parseCompact(entry?.count);
-    if (n) return { count: n, source: 'mixerno' };
+    if (n) return { count: n, source: 'mixerno_yt' };
   } catch {}
   try {
     const d = await fetchJson(`https://pipedapi.kavin.rocks/channel/${HANDLES.youtube}`);
@@ -91,20 +101,21 @@ async function getTwitter(): Promise<{ count: number; source: string } | null> {
   } catch {}
   try {
     const d = await fetchJson(
-      `https://cdn.syndication.twimg.com/widgets/followbutton/info.json?screen_names=${HANDLES.twitter}`,
+      `https://mixerno.space/api/twitter-user-counter/user/${HANDLES.twitter}`,
+      MIXERNO_HEADERS,
     );
-    const n = parseCompact(Array.isArray(d) ? d[0]?.followers_count : d?.followers_count);
-    if (n) return { count: n, source: 'syndication' };
+    const entry = Array.isArray(d?.counts) ? d.counts.find((c: any) => c?.value === 'followers') : null;
+    const n = parseCompact(entry?.count);
+    if (n) return { count: n, source: 'mixerno_twitter' };
   } catch {}
   return null;
 }
 
-async function getInstagram(): Promise<{ count: number; source: string } | null> {
-  // Lightweight JSON endpoint only (no full-HTML page download/regex scraping)
+async function getDiscord(): Promise<{ count: number; source: string } | null> {
   try {
-    const d = await fetchJson(`https://i.instagram.com/api/v1/users/web_profile_info/?username=${HANDLES.instagram}`);
-    const n = parseCompact(d?.data?.user?.edge_followed_by?.count);
-    if (n) return { count: n, source: 'web_profile_info' };
+    const d = await fetchJson(`https://discord.com/api/v10/invites/${HANDLES.discord}?with_counts=true`);
+    const n = parseCompact(d?.approximate_member_count);
+    if (n) return { count: n, source: 'discord_invite' };
   } catch {}
   return null;
 }
@@ -114,13 +125,19 @@ export default async function handler(request: Request) {
   const rawPlatform = (searchParams.get('platform') || '').toLowerCase();
 
   if (rawPlatform === 'all') {
-    const [tiktok, youtube, twitter] = await Promise.all([getTikTok(), getYouTube(), getTwitter()]);
+    const [tiktok, youtube, twitter, discord] = await Promise.all([
+      getTikTok(),
+      getYouTube(),
+      getTwitter(),
+      getDiscord(),
+    ]);
     return new Response(
       JSON.stringify({
         ok: true,
         tiktok: tiktok?.count ?? null,
         youtube: youtube?.count ?? null,
         twitter: twitter?.count ?? null,
+        discord: discord?.count ?? null,
         updatedAt: new Date().toISOString(),
       }),
       {
@@ -135,7 +152,7 @@ export default async function handler(request: Request) {
 
   const platform = rawPlatform as Platform;
   if (!platform || !(platform in HANDLES)) {
-    return new Response(JSON.stringify({ error: 'Use ?platform=all|tiktok|instagram|youtube|twitter' }), {
+    return new Response(JSON.stringify({ error: 'Use ?platform=all|tiktok|youtube|twitter|discord' }), {
       status: 400,
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=60, s-maxage=300' },
     });
@@ -143,9 +160,9 @@ export default async function handler(request: Request) {
 
   const loaders: Record<Platform, () => Promise<{ count: number; source: string } | null>> = {
     tiktok: getTikTok,
-    instagram: getInstagram,
     youtube: getYouTube,
     twitter: getTwitter,
+    discord: getDiscord,
   };
 
   const res = await loaders[platform]();

@@ -4,6 +4,7 @@ import { NAV_DEFS } from './SiteHeader';
 
 interface SearchOverlayProps {
     lang: Language;
+    clips?: any[];
     videos: any[];
     onClose: () => void;
     onRefresh: () => void;
@@ -11,7 +12,7 @@ interface SearchOverlayProps {
 
 type Item = {
     key: string;
-    kind: 'vod';
+    kind: 'clip' | 'vod';
     title: string;
     thumb: string;
     url: string;
@@ -23,7 +24,6 @@ type Item = {
 
 const FALLBACK_THUMB = '/bg-pc.jpg';
 
-// Arabic-friendly normalization: unify alef/hamza, strip diacritics, taa->haa
 const norm = (s: unknown): string =>
     (typeof s === 'string' ? s : String(s ?? ''))
         .toLowerCase()
@@ -46,21 +46,27 @@ const fmtDur = (ms: number) => {
 };
 
 const thumbOf = (v: any): string =>
-    v?.thumbnail?.url || v?.thumbnail?.src ||
+    v?.thumbnail?.src || v?.thumbnail?.url ||
     (typeof v?.thumbnail === 'string' ? v.thumbnail : '') ||
     v?.thumbnail_url || FALLBACK_THUMB;
 
-const VOD_KEYS = ['vod', 'vods', 'فود', 'بث', 'بثوث', 'تسجيل', 'تسجيلات', 'ارشيف', 'مباشر', 'كامل', 'كامله', 'حلقه', 'حلقة', 'فيديو'];
-
-// Section fallback targets (mirrors SiteHeader smart targets)
-const FALLBACK_TARGETS: Record<string, string[]> = {
-    live: ['archive', 'videos'],
-    archive: ['videos'],
+const vodIdOf = (v: any): string => {
+    if (typeof v?.id === 'string' && v.id.includes('-')) return v.id;
+    return String(v?.video?.uuid || v?.uuid || v?.id || '');
 };
 
-export const SearchOverlay: React.FC<SearchOverlayProps> = ({ lang, videos, onClose, onRefresh }) => {
+const CLIP_KEYS = ['clip', 'clips', 'كليب', 'مقطع', 'مقاطع', 'لقطه', 'لقطات', 'لقطة', 'شورت'];
+const VOD_KEYS = ['vod', 'vods', 'فود', 'بث', 'بثوث', 'تسجيل', 'تسجيلات', 'ارشيف', 'مباشر', 'كامل', 'كامله', 'حلقه', 'حلقة', 'فيديو'];
+
+const FALLBACK_TARGETS: Record<string, string[]> = {
+    live: ['archive', 'videos', 'clips'],
+    archive: ['videos', 'clips'],
+};
+
+export const SearchOverlay: React.FC<SearchOverlayProps> = ({ lang, clips = [], videos, onClose, onRefresh }) => {
     const isAr = lang === 'ar';
     const [query, setQuery] = useState('');
+    const [tab, setTab] = useState<'all' | 'clip' | 'vod'>('all');
     const inputRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
@@ -74,37 +80,56 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({ lang, videos, onCl
 
     const items = useMemo<Item[]>(() => {
         const list: Item[] = [];
+        (Array.isArray(clips) ? clips : []).forEach((c: any, i: number) => {
+            const title = c?.title || 'Clip';
+            list.push({
+                key: `clip-${c?.id ?? i}`,
+                kind: 'clip',
+                title,
+                thumb: thumbOf(c),
+                url: `https://kick.com/firas/clips/${c?.id ?? ''}`,
+                views: Number(c?.views_count ?? c?.view_count ?? c?.views ?? 0),
+                durMs: 0,
+                date: c?.created_at || '',
+                hay: norm([title, c?.creator?.username, c?.category?.name].join(' ')),
+            });
+        });
         (Array.isArray(videos) ? videos : []).forEach((v: any, i: number) => {
             if (!v) return;
-            const title = v?.session_title || v?.title || 'Past Stream';
-            const uuid = v?.video?.uuid || v?.uuid || v?.id;
-            const cats = (v?.categories || []).map((c: any) => c?.name || c?.category?.name || '').join(' ');
+            const title = v?.title || v?.session_title || 'Past Stream';
+            const uuid = vodIdOf(v);
+            const cats = (v?.categories || (v?.category ? [v.category] : [])).map((c: any) => c?.name || c?.category?.name || '').join(' ');
             const tags = [...new Set((v?.categories || []).flatMap((c: any) => c?.tags || []))].join(' ');
             list.push({
-                key: `vod-${v?.id ?? i}`,
+                key: `vod-${uuid || i}`,
                 kind: 'vod',
                 title,
                 thumb: thumbOf(v),
                 url: `https://kick.com/firas/videos/${uuid}`,
-                views: Number(v?.views ?? v?.video?.views ?? 0),
+                views: Number(v?.views ?? v?.video?.views ?? v?.viewer_count ?? 0),
                 durMs: Number(v?.duration ?? 0),
-                date: v?.created_at || '',
+                date: v?.start_time || v?.created_at || '',
                 hay: norm([title, cats, tags].join(' ')),
             });
         });
         return list;
-    }, [videos]);
+    }, [clips, videos]);
 
     const nq = norm(query);
-    const onlyVods = !!nq && VOD_KEYS.some((k) => k.includes(nq) || nq.includes(k));
+    const onlyClips = !!nq && CLIP_KEYS.some((k) => k.includes(nq) || nq.includes(k));
+    const onlyVods = !!nq && !onlyClips && VOD_KEYS.some((k) => k.includes(nq) || nq.includes(k));
 
     const base = useMemo(() => items.filter((it) => {
-        if (!nq || onlyVods) return true;
+        if (onlyClips && it.kind !== 'clip') return false;
+        if (onlyVods && it.kind !== 'vod') return false;
+        if (!nq || onlyClips || onlyVods) return true;
         return it.hay.includes(nq);
-    }), [items, nq, onlyVods]);
+    }), [items, nq, onlyClips, onlyVods]);
 
-    const results = base.slice(0, 10);
-    const recent = nq ? [] : items.slice(0, 5);
+    const clipsCount = base.filter((i) => i.kind === 'clip').length;
+    const vodsCount = base.filter((i) => i.kind === 'vod').length;
+    const results = (tab === 'all' ? base : base.filter((i) => i.kind === tab)).slice(0, 10);
+    const recent = nq ? [] : [...items.filter((i) => i.kind === 'vod').slice(0, 3), ...items.filter((i) => i.kind === 'clip').slice(0, 2)];
 
     const goSection = (id: string) => {
         const candidates = [id, ...(FALLBACK_TARGETS[id] ?? [])];
@@ -127,12 +152,14 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({ lang, videos, onCl
     };
 
     const T = {
-        title: isAr ? 'البحث في البثوث' : 'Search streams',
-        sub: isAr ? 'البثوث السابقة • أقسام الموقع' : 'Past streams • site sections',
-        ph: isAr ? 'دوّر على بث سابق… جرّب: قراند' : 'Search past streams… try: GTA',
-        vods: isAr ? 'البثوث السابقة' : 'Past streams',
+        title: isAr ? 'البحث في المحتوى' : 'Search content',
+        sub: isAr ? 'بثوث كاملة • لقطات • أقسام الموقع' : 'Full streams • clips • sections',
+        ph: isAr ? 'دوّر على مقطع أو بث… جرّب: قراند' : 'Search clips & streams… try: GTA',
+        all: isAr ? 'الكل' : 'All',
+        clips: isAr ? 'لقطات' : 'Clips',
+        vods: isAr ? 'البثوث' : 'Streams',
         sections: isAr ? 'أقسام الموقع' : 'Sections',
-        recent: isAr ? 'أحدث البثوث' : 'Recent streams',
+        recent: isAr ? 'وصل حديثاً' : 'Fresh in',
         noRes: isAr ? 'ما لقينا شي بهالكلمة' : 'Nothing found for this word',
         tryOther: isAr ? 'جرّب كلمة ثانية — مثال: تحدي، قراند، ضحك' : 'Try another word — e.g. challenge, GTA, funny',
         noData: isAr ? 'لا توجد بيانات بعد — حدّث وجرب' : 'No data yet — refresh and retry',
@@ -196,7 +223,7 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({ lang, videos, onCl
                                 </button>
                             </div>
 
-                            {/* search bar — pulls in from the side */}
+                            {/* search bar */}
                             <div className="search-pull relative mt-4 rounded-2xl border border-[#C9A24B]/45 bg-black/60 overflow-hidden focus-within:border-[#F0DDAE] focus-within:shadow-[0_0_30px_rgba(201,162,75,.35)] transition-all">
                                 <div className="flex items-center gap-2.5 ps-4 pe-2 py-2">
                                     <svg className="w-5 h-5 text-[#D9C08A] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
@@ -222,12 +249,22 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({ lang, videos, onCl
                                 </div>
                             </div>
 
-                            {/* header bar */}
+                            {/* tabs */}
                             <div className="flex items-center gap-2 mt-4">
-                                <span className="inline-flex items-center gap-1.5 text-[12px] font-black px-4 py-2 rounded-xl border bg-gradient-to-b from-[#F0DDAE] via-[#C9A24B] to-[#8A6A3A] text-black border-[#F0DDAE] shadow-[0_8px_22px_-8px_rgba(201,162,75,.7)]">
-                                    {T.vods}
-                                    <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-black/25" dir="ltr">{base.length}</span>
-                                </span>
+                                {([
+                                    { id: 'all', label: T.all, count: base.length },
+                                    { id: 'vod', label: T.vods, count: vodsCount },
+                                    { id: 'clip', label: T.clips, count: clipsCount },
+                                ] as const).map((tb) => {
+                                    const on = tab === tb.id;
+                                    return (
+                                        <button key={tb.id} type="button" onClick={() => setTab(tb.id)}
+                                            className={`inline-flex items-center gap-1.5 text-[12px] font-black px-4 py-2 rounded-xl border transition-all active:scale-95 ${on ? 'bg-gradient-to-b from-[#F0DDAE] via-[#C9A24B] to-[#8A6A3A] text-black border-[#F0DDAE] shadow-[0_8px_22px_-8px_rgba(201,162,75,.7)]' : 'bg-white/[0.04] border-white/10 text-white/55 hover:text-white hover:border-[#C9A24B]/50'}`}>
+                                            {tb.label}
+                                            <span className={`text-[10px] font-black px-1.5 py-0.5 rounded-md ${on ? 'bg-black/25' : 'bg-white/[0.07]'}`} dir="ltr">{tb.count}</span>
+                                        </button>
+                                    );
+                                })}
                                 <button type="button" onClick={onRefresh} title={T.refresh}
                                     className="ms-auto inline-flex items-center gap-1.5 text-[11px] font-black px-3.5 py-2 rounded-xl bg-white/[0.04] border border-white/10 text-white/55 hover:text-[#F0DDAE] hover:border-[#C9A24B]/50 active:scale-95 transition-all">
                                     <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"><path d="M4 4v5h.6m15.3 2A8 8 0 0 0 4.6 9m0 0H9m11 11v-5h-.6a8 8 0 0 1-15.3-2m15.3 2H15" /></svg>
@@ -235,7 +272,6 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({ lang, videos, onCl
                                 </button>
                             </div>
 
-                            {/* content */}
                             {!nq && items.length === 0 && (
                                 <p className="mt-6 text-center text-[13px] text-white/40 font-bold">{T.noData}</p>
                             )}
@@ -297,6 +333,7 @@ const ResultRow: React.FC<{
     fmtDate: (d: string) => string;
     onOpen: (url: string) => void;
 }> = ({ item, index, lang, viewsLabel, fmtDate, onOpen }) => {
+    const isClip = item.kind === 'clip';
     return (
         <button type="button" onClick={() => onOpen(item.url)}
             style={{ animationDelay: `${Math.min(index * 55, 440)}ms` }}
@@ -305,10 +342,10 @@ const ResultRow: React.FC<{
                 <img src={item.thumb} alt={item.title} loading="lazy" className="w-full h-full object-cover opacity-85 group-hover:opacity-100 group-hover:scale-105 transition-all duration-500"
                     onError={(e) => { const t = e.target as HTMLImageElement; if (!t.src.includes('bg-pc')) t.src = FALLBACK_THUMB; }} />
                 <span className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
-                <span className="absolute top-1.5 start-1.5 text-[8px] font-black px-2 py-[3px] rounded-md bg-black/75 text-[#F0DDAE] border border-[#C9A24B]/50" dir="ltr">
-                    VOD
+                <span className={`absolute top-1.5 start-1.5 text-[8px] font-black px-2 py-[3px] rounded-md ${isClip ? 'bg-[#C9A24B] text-black' : 'bg-black/75 text-[#F0DDAE] border border-[#C9A24B]/50'}`} dir="ltr">
+                    {isClip ? 'CLIP' : 'VOD'}
                 </span>
-                {item.durMs > 0 && (
+                {!isClip && item.durMs > 0 && (
                     <span className="absolute bottom-1.5 end-1.5 text-[9px] font-black px-1.5 py-0.5 rounded-md bg-black/80 text-white" dir="ltr">{fmtDur(item.durMs)}</span>
                 )}
                 <span className="absolute inset-0 m-auto w-8 h-8 rounded-full bg-black/55 backdrop-blur border border-[#C9A24B]/60 flex items-center justify-center opacity-0 scale-75 group-hover:opacity-100 group-hover:scale-100 transition-all duration-300">

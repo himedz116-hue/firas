@@ -279,10 +279,26 @@ const LeaderboardCard: React.FC<LeaderboardCardProps> = ({ title, subtitle, data
 };
 
 
+const fmtClipDur = (sec: number) => {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${rem < 10 ? '0' : ''}${rem}`;
+};
+
+const vodIdOf = (v: any): string => {
+  // web.kick.com v1 returns UUID directly in v.id (e.g. 01a25ba4-aac0-70f2-a01c-d95530eba0a8)
+  if (typeof v?.id === 'string' && v.id.includes('-')) return v.id;
+  return String(v?.video?.uuid || v?.uuid || v?.id || '');
+};
+
 export const StatsSection: React.FC<StatsSectionProps> = ({ lang }) => {
   // Initialize as null to indicate "loading"
   const [leaderboards, setLeaderboards] = useState<LeaderboardData | null>(null);
-  const [videos, setVideos] = useState<Video[] | null>(null);
+  const [videos, setVideos] = useState<any[] | null>(null);
+  const [totalVideosCount, setTotalVideosCount] = useState<number>(0);
+  const [clips, setClips] = useState<any[] | null>(null);
+  const [totalClipsCount, setTotalClipsCount] = useState<number>(0);
   const [channelInfo, setChannelInfo] = useState<ChannelInfo | null>(null);
 
   const t = {
@@ -292,8 +308,9 @@ export const StatsSection: React.FC<StatsSectionProps> = ({ lang }) => {
     monthly: lang === 'en' ? 'Monthly' : 'شهرياً',
     weekly: lang === 'en' ? 'Weekly' : 'أسبوعياً',
     recentVods: lang === 'en' ? 'Past Streams' : 'البثوث السابقة',
-    watchOnKick: lang === 'en' ? 'Watch on Kick' : 'شاهد على كيك',
+    recentClips: lang === 'en' ? 'Recent Clips' : 'آخر اللقطات',
     views: lang === 'en' ? 'Views' : 'مشاهدة',
+    perHour: lang === 'en' ? '/ hr' : '/ ساعة',
     gift: lang === 'en' ? 'Gifts' : 'هدية',
     subBadges: lang === 'en' ? 'Sub Badges' : 'شارات المشتركين',
     noData: lang === 'en' ? 'No Data' : 'لا يوجد بيانات',
@@ -332,14 +349,30 @@ export const StatsSection: React.FC<StatsSectionProps> = ({ lang }) => {
         }
 
         const vidData = hub?.videos?.data || hub?.videos;
-        const videosArray = vidData?.videos || (Array.isArray(vidData) ? vidData : []);
-        setVideos(videosArray.slice(0, 6));
+        const rawVideos = vidData?.videos || (Array.isArray(vidData) ? vidData : []);
+        const sortedVideos = [...rawVideos].sort(
+          (a: any, b: any) =>
+            new Date(b?.start_time || b?.created_at || 0).getTime() -
+            new Date(a?.start_time || a?.created_at || 0).getTime(),
+        );
+        setTotalVideosCount(sortedVideos.length);
+        setVideos(sortedVideos.slice(0, 6));
+
+        const clipData = hub?.clips?.data || hub?.clips;
+        const rawClips = clipData?.clips || (Array.isArray(clipData) ? clipData : []);
+        const sortedClips = [...rawClips].sort(
+          (a: any, b: any) =>
+            new Date(b?.created_at || 0).getTime() - new Date(a?.created_at || 0).getTime(),
+        );
+        setTotalClipsCount(sortedClips.length);
+        setClips(sortedClips.slice(0, 4));
       })
       .catch(() => {
         if (cancelled) return;
         setChannelInfo({ followers_count: 0, subscriber_badges: [] });
         setLeaderboards({ gifts: [], gifts_week: [], gifts_month: [] });
         setVideos([]);
+        setClips([]);
       });
     return () => { cancelled = true; };
   }, []);
@@ -507,185 +540,279 @@ export const StatsSection: React.FC<StatsSectionProps> = ({ lang }) => {
           <BotrixLeaderboard lang={lang} />
         </div>
 
-        {/* --- PAST STREAMS / VODS ONLY (direct Kick links, full-width showcase) --- */}
-        <div id="videos" className="pt-8 border-t border-white/[0.07] scroll-mt-28">
-          <div className="group/sec relative rounded-[30px] border border-[#C9A24B]/20 bg-[#0a0805]/85 backdrop-blur-2xl overflow-hidden shadow-[0_30px_90px_-24px_rgba(0,0,0,0.85)] transition-colors duration-500 hover:border-[#C9A24B]/40">
-            <div className="absolute -top-28 start-1/4 w-96 h-96 rounded-full bg-[#C9A24B]/[0.10] blur-[110px] pointer-events-none" aria-hidden="true" />
-            <div className="absolute -bottom-24 end-0 w-80 h-80 rounded-full bg-[#8A6A3A]/[0.10] blur-[100px] pointer-events-none" aria-hidden="true" />
-            <div className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-l from-transparent via-[#C9A24B]/80 to-transparent" aria-hidden="true" />
+        {/* --- PAST STREAMS + RECENT CLIPS (Gold Citadel Edition, matching reference layout) --- */}
+        <div id="videos" className="pt-8 border-t border-white/[0.07] scroll-mt-28 space-y-10">
 
-            <div className="relative p-5 sm:p-7 md:p-8">
-              {/* Header */}
-              <div className="flex flex-wrap items-center gap-3.5 sm:gap-4 mb-6">
+          {/* 1) PAST STREAMS (3-col sleek cards, direct Kick VOD links) */}
+          <div className="space-y-4">
+            {/* Header row */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
                 <div className="relative shrink-0">
-                  <div className="absolute -inset-2 bg-[#C9A24B]/35 blur-xl opacity-45 rounded-2xl" aria-hidden="true" />
-                  <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-b from-[#FFF3D6] via-[#C9A24B] to-[#8A6A3A] border border-white/25 shadow-[0_14px_34px_-8px_rgba(201,162,75,0.65)] flex items-center justify-center transition-transform duration-500 group-hover/sec:scale-105 group-hover/sec:-rotate-3">
-                    <svg className="w-6 h-6 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.4}>
+                  <div className="absolute -inset-1.5 bg-[#C9A24B]/35 blur-lg opacity-50 rounded-2xl" aria-hidden="true" />
+                  <div className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-b from-[#FFF3D6] via-[#C9A24B] to-[#8A6A3A] border border-white/25 shadow-[0_10px_28px_-8px_rgba(201,162,75,0.65)] flex items-center justify-center">
+                    <svg className="w-5 h-5 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.4}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
                   </div>
                 </div>
-
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <h3 className="text-xl sm:text-2xl md:text-3xl font-black text-white tracking-tight leading-none">{t.recentVods}</h3>
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-black px-2.5 py-1 rounded-full bg-[#C9A24B]/15 border border-[#C9A24B]/40 text-[#F0DDAE]" dir="ltr">
-                      {videos?.length || 0} VODS
-                    </span>
-                  </div>
-                  <p className="text-[11px] sm:text-xs font-bold text-white/45 mt-1.5">
-                    {lang === 'en' ? 'Full stream replays — opens directly on Kick' : 'البثوث الكاملة المسجلة — ينقلك مباشرة للفيديو على كيك'}
-                  </p>
+                <div className="flex items-baseline gap-2.5 flex-wrap">
+                  <h3 className="text-lg sm:text-xl md:text-2xl font-black text-white tracking-tight leading-none">{t.recentVods}</h3>
+                  <span className="text-[11px] font-bold text-[#D9C08A]/65">
+                    {lang === 'en' ? `${totalVideosCount} verified streams` : `${totalVideosCount} بثوث موثقة`}
+                  </span>
                 </div>
-
-                <a
-                  href="https://kick.com/firas/videos"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="shrink-0 inline-flex items-center gap-2 text-xs font-black px-5 py-3 rounded-2xl bg-gradient-to-b from-[#F0DDAE] via-[#C9A24B] to-[#8A6A3A] text-black shadow-[0_12px_30px_-10px_rgba(201,162,75,0.65)] hover:brightness-110 active:scale-95 transition-all duration-300"
-                >
-                  <span>{lang === 'en' ? 'VIEW ALL ON KICK' : 'كل الفيديوهات على كيك'}</span>
-                  <svg className={`w-4 h-4 ${lang === 'ar' ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.6}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M17 8l4 4m0 0l-4 4m4-4H3" />
-                  </svg>
-                </a>
               </div>
 
-              {/* Grid */}
-              {videos ? (
-                videos.length > 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-                    {videos.map((video, i) => {
-                      const v = video as any;
-                      const videoUUID = v.video?.uuid || v.uuid || video.id;
-                      const videoTitle = video.session_title || v.title || (lang === 'en' ? 'Past Stream' : 'بث سابق');
-                      const videoUrl = `https://kick.com/firas/videos/${videoUUID}`;
-                      const dur = (video as any).duration || 0;
-                      const thumb =
-                        video.thumbnail?.url ||
-                        video.thumbnail?.src ||
-                        (typeof video.thumbnail === 'string' ? video.thumbnail : '') ||
-                        FALLBACK_IMAGE;
-                      const catName =
-                        (video as any).categories?.[0]?.name ||
-                        (video as any).categories?.[0]?.category?.name ||
-                        '';
-                      const dateStr = video.created_at
-                        ? new Date(video.created_at).toLocaleDateString(lang === 'ar' ? 'ar-SA' : 'en-US', {
-                            day: 'numeric',
-                            month: 'short',
-                            year: 'numeric',
-                          })
-                        : 'Recent';
-
-                      return (
-                        <a
-                          key={video.id || i}
-                          href={videoUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{ animationDelay: `${Math.min(i * 75, 450)}ms` }}
-                          className="animate-fade-in-up group relative flex flex-col rounded-[24px] overflow-hidden border border-white/10 bg-gradient-to-b from-white/[0.05] to-black/70 hover:border-[#C9A24B]/70 hover:-translate-y-1.5 hover:shadow-[0_24px_60px_-18px_rgba(201,162,75,0.45)] active:scale-[0.99] transition-all duration-400"
-                        >
-                          {/* Top gold hairline on hover */}
-                          <span className="absolute top-0 inset-x-6 h-[2px] z-20 rounded-full bg-gradient-to-r from-transparent via-[#F0DDAE] to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-
-                          {/* 16:9 Thumbnail */}
-                          <div className="relative aspect-video w-full overflow-hidden bg-black">
-                            <img
-                              src={thumb}
-                              alt={videoTitle}
-                              onError={(e) => {
-                                (e.target as HTMLImageElement).src = FALLBACK_IMAGE;
-                              }}
-                              className="w-full h-full object-cover opacity-90 group-hover:opacity-100 group-hover:scale-105 transition-all duration-700"
-                              loading="lazy"
-                            />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/15 to-transparent pointer-events-none" />
-
-                            {/* VOD Pill */}
-                            <span
-                              className="absolute top-3 start-3 inline-flex items-center gap-1.5 text-[9px] font-black tracking-[0.18em] px-2.5 py-1 rounded-lg bg-[#C9A24B] text-black shadow-[0_4px_14px_rgba(201,162,75,0.5)]"
-                              dir="ltr"
-                            >
-                              VOD
-                            </span>
-
-                            {/* Category Pill */}
-                            {catName && (
-                              <span className="absolute top-3 end-3 max-w-[55%] truncate text-[10px] font-bold px-2.5 py-1 rounded-lg bg-black/75 backdrop-blur border border-white/15 text-white/85">
-                                {catName}
-                              </span>
-                            )}
-
-                            {/* Center Play Orb */}
-                            <span className="absolute inset-0 m-auto w-14 h-14 rounded-full bg-black/55 backdrop-blur-md border border-[#F0DDAE]/70 flex items-center justify-center shadow-[0_0_32px_rgba(201,162,75,0.55)] transition-all duration-300 group-hover:scale-110 group-hover:bg-[#C9A24B] group-hover:text-black text-white">
-                              <svg className="w-6 h-6 fill-current translate-x-[1.5px] rtl:-translate-x-[1.5px]" viewBox="0 0 24 24">
-                                <path d="M8 5v14l11-7z" />
-                              </svg>
-                            </span>
-
-                            {/* Bottom Overlay Stats */}
-                            <div className="absolute bottom-2.5 inset-x-3 flex items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1 text-[10px] font-black px-2 py-1 rounded-lg bg-black/80 border border-white/15 text-white/90 backdrop-blur" dir="ltr">
-                                <svg className="w-3 h-3 text-[#D9C08A]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
-                                  <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                                  <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                                </svg>
-                                {formatNumber(video.views || (video as any).view_count || 0)}
-                              </span>
-                              {dur > 0 && (
-                                <span className="text-[10px] font-black px-2.5 py-1 rounded-lg bg-black/85 border border-[#C9A24B]/35 text-[#F0DDAE] backdrop-blur" dir="ltr">
-                                  {fmtDur(dur)}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Card Body */}
-                          <div className="flex-1 p-4 flex flex-col justify-between gap-3">
-                            <div>
-                              <h4 className="text-sm sm:text-[15px] font-black text-white leading-snug line-clamp-2 group-hover:text-[#F0DDAE] transition-colors">
-                                {videoTitle}
-                              </h4>
-                              <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-bold text-white/45">
-                                <svg className="w-3.5 h-3.5 text-[#C9A24B]/80" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                                  <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                                </svg>
-                                {dateStr}
-                              </p>
-                            </div>
-
-                            <div className="pt-3 border-t border-white/[0.07] flex items-center justify-between text-xs font-black text-[#D9C08A] group-hover:text-[#FFF3D6] transition-colors">
-                              <span>{t.watchOnKick}</span>
-                              <span className="w-8 h-8 rounded-xl bg-[#C9A24B]/15 border border-[#C9A24B]/35 flex items-center justify-center group-hover:bg-[#C9A24B] group-hover:text-black transition-all duration-300">
-                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.4}>
-                                  <path strokeLinecap="round" strokeLinejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                                </svg>
-                              </span>
-                            </div>
-                          </div>
-                        </a>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="p-10 rounded-3xl bg-white/[0.03] border border-dashed border-white/10 text-center text-white/40 text-sm font-bold">
-                    {t.noData}
-                  </div>
-                )
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-                  {[1, 2, 3].map((i) => (
-                    <div key={i} className="rounded-[24px] border border-white/10 bg-white/[0.02] p-3 space-y-3">
-                      <Skeleton className="aspect-video w-full rounded-2xl" />
-                      <Skeleton className="w-4/5 h-4 rounded-md" />
-                      <Skeleton className="w-1/2 h-3 rounded-md" />
-                    </div>
-                  ))}
-                </div>
-              )}
+              <a
+                href="https://kick.com/firas/videos"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="shrink-0 inline-flex items-center gap-2 text-[11px] sm:text-xs font-black px-4 py-2 rounded-full bg-[#C9A24B]/10 border border-[#C9A24B]/35 text-[#F0DDAE] hover:bg-[#C9A24B] hover:text-black hover:border-[#F0DDAE] active:scale-95 transition-all duration-300"
+              >
+                <span>{lang === 'en' ? `View all videos (${totalVideosCount})` : `مشاهدة جميع الفيديوهات (${totalVideosCount})`}</span>
+                <svg className={`w-3.5 h-3.5 ${lang === 'ar' ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                </svg>
+              </a>
             </div>
+
+            {/* 3-col Grid */}
+            {videos ? (
+              videos.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {videos.map((video, i) => {
+                    const vodId = vodIdOf(video);
+                    const videoUrl = vodId ? `https://kick.com/firas/videos/${vodId}` : 'https://kick.com/firas/videos';
+                    const videoTitle = video.title || video.session_title || (lang === 'en' ? 'Past Stream' : 'بث سابق');
+                    const durRaw = Number(video.duration) || 0;
+                    const durSec = durRaw > 1000000 ? Math.floor(durRaw / 1000) : durRaw;
+                    const viewsVal = Number(video.viewer_count ?? video.views ?? video.video?.views ?? 0);
+                    const durH = durSec / 3600;
+                    const vph = durH > 0.05 ? Math.round(viewsVal / durH) : viewsVal;
+                    const thumb =
+                      video.thumbnail?.src ||
+                      video.thumbnail?.url ||
+                      (typeof video.thumbnail === 'string' ? video.thumbnail : '') ||
+                      FALLBACK_IMAGE;
+                    const catName =
+                      video.category?.name ||
+                      video.categories?.[0]?.name ||
+                      video.categories?.[0]?.category?.name ||
+                      '';
+                    const rawDate = video.start_time || video.created_at;
+                    const dateStr = rawDate
+                      ? new Date(rawDate).toLocaleDateString(lang === 'ar' ? 'ar-SA' : 'en-US', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })
+                      : '';
+
+                    return (
+                      <a
+                        key={vodId || i}
+                        href={videoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ animationDelay: `${Math.min(i * 70, 420)}ms` }}
+                        className="animate-fade-in-up group relative flex flex-col rounded-[20px] overflow-hidden border border-[#C9A24B]/20 bg-[#0d0906]/90 backdrop-blur-xl hover:border-[#C9A24B]/70 hover:-translate-y-1 hover:shadow-[0_22px_50px_-18px_rgba(201,162,75,0.4)] active:scale-[0.99] transition-all duration-300"
+                      >
+                        <div className="relative aspect-video w-full overflow-hidden bg-black">
+                          <img
+                            src={thumb}
+                            alt={videoTitle}
+                            onError={(e) => {
+                              (e.target as HTMLImageElement).src = FALLBACK_IMAGE;
+                            }}
+                            className="w-full h-full object-cover opacity-90 group-hover:opacity-100 group-hover:scale-105 transition-all duration-700"
+                            loading="lazy"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent pointer-events-none" />
+
+                          {/* Category pill */}
+                          {catName && (
+                            <span className="absolute top-2.5 end-2.5 max-w-[65%] truncate text-[10px] font-bold px-2.5 py-1 rounded-lg bg-black/75 backdrop-blur border border-white/15 text-white/90">
+                              {catName}
+                            </span>
+                          )}
+
+                          {/* Center Play Orb */}
+                          <span className="absolute inset-0 m-auto w-12 h-12 rounded-full bg-black/60 backdrop-blur-md border border-[#F0DDAE]/65 flex items-center justify-center shadow-[0_0_26px_rgba(201,162,75,0.5)] transition-all duration-300 group-hover:scale-110 group-hover:bg-[#C9A24B] group-hover:text-black text-white">
+                            <svg className="w-5 h-5 fill-current translate-x-[1px] rtl:-translate-x-[1px]" viewBox="0 0 24 24">
+                              <path d="M8 5v14l11-7z" />
+                            </svg>
+                          </span>
+
+                          {/* Bottom Overlay Badges: Views + Duration */}
+                          <div className="absolute bottom-2.5 inset-x-2.5 flex items-center justify-between gap-2">
+                            {durSec > 0 ? (
+                              <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-black/80 border border-white/15 text-white/95 backdrop-blur" dir="ltr">
+                                {fmtDur(durSec)}
+                              </span>
+                            ) : <span />}
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-black/80 border border-[#C9A24B]/35 text-[#F0DDAE] backdrop-blur">
+                              {formatNumber(viewsVal)} {t.views}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Body */}
+                        <div className="p-3.5 sm:p-4 flex flex-col gap-1.5">
+                          <h4 className="text-[13px] sm:text-sm font-black text-white truncate group-hover:text-[#F0DDAE] transition-colors">
+                            {videoTitle}
+                          </h4>
+                          <p className="text-[10px] sm:text-[11px] font-bold text-white/45 truncate">
+                            {formatNumber(viewsVal)} {t.views}
+                            {dateStr ? ` • ${dateStr}` : ''}
+                            {vph > 0 ? ` • ${formatNumber(vph)} ${t.perHour}` : ''}
+                          </p>
+                        </div>
+                      </a>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="p-8 rounded-3xl bg-white/[0.03] border border-dashed border-white/10 text-center text-white/40 text-sm font-bold">
+                  {t.noData}
+                </div>
+              )
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {[1, 2, 3].map((i) => (
+                  <div key={i} className="rounded-[20px] border border-white/10 bg-white/[0.02] p-3 space-y-2.5">
+                    <Skeleton className="aspect-video w-full rounded-xl" />
+                    <Skeleton className="w-4/5 h-4 rounded-md" />
+                    <Skeleton className="w-3/5 h-3 rounded-md" />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 2) RECENT CLIPS (4-col sleek cards in site's Gold Citadel colors, direct Kick clip links) */}
+          <div id="clips" className="space-y-4 scroll-mt-28">
+            {/* Header row */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="relative shrink-0">
+                  <div className="absolute -inset-1.5 bg-[#C9A24B]/35 blur-lg opacity-50 rounded-2xl" aria-hidden="true" />
+                  <div className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-b from-[#FFF3D6] via-[#C9A24B] to-[#8A6A3A] border border-white/25 shadow-[0_10px_28px_-8px_rgba(201,162,75,0.65)] flex items-center justify-center">
+                    <svg className="w-5 h-5 text-black" fill="currentColor" viewBox="0 0 24 24">
+                      <path d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                    </svg>
+                  </div>
+                </div>
+                <div className="flex items-baseline gap-2.5 flex-wrap">
+                  <h3 className="text-lg sm:text-xl md:text-2xl font-black text-white tracking-tight leading-none">{t.recentClips}</h3>
+                  <span className="text-[11px] font-bold text-[#D9C08A]/65">
+                    {lang === 'en' ? `${totalClipsCount} verified clips` : `${totalClipsCount} لقطة موثقة`}
+                  </span>
+                </div>
+              </div>
+
+              <a
+                href="https://kick.com/firas/clips"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="shrink-0 inline-flex items-center gap-2 text-[11px] sm:text-xs font-black px-4 py-2 rounded-full bg-[#C9A24B]/10 border border-[#C9A24B]/35 text-[#F0DDAE] hover:bg-[#C9A24B] hover:text-black hover:border-[#F0DDAE] active:scale-95 transition-all duration-300"
+              >
+                <span>{lang === 'en' ? `View all clips (${totalClipsCount})` : `مشاهدة جميع اللقطات (${totalClipsCount})`}</span>
+                <svg className={`w-3.5 h-3.5 ${lang === 'ar' ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                </svg>
+              </a>
+            </div>
+
+            {/* 4-col Grid */}
+            {clips ? (
+              clips.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+                  {clips.map((clip, i) => {
+                    const clipUrl = clip.id ? `https://kick.com/firas/clips/${clip.id}` : 'https://kick.com/firas/clips';
+                    const viewsVal = Number(clip.views_count ?? clip.view_count ?? clip.views ?? 0);
+                    const creatorName = clip.creator?.username || '';
+                    const catName = clip.category?.name || '';
+                    const clipDur = Number(clip.duration) || 0;
+
+                    return (
+                      <a
+                        key={clip.id || i}
+                        href={clipUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ animationDelay: `${Math.min(i * 70, 350)}ms` }}
+                        className="animate-fade-in-up group relative flex flex-col rounded-[20px] overflow-hidden border border-[#C9A24B]/20 bg-[#0d0906]/90 backdrop-blur-xl hover:border-[#C9A24B]/70 hover:-translate-y-1 hover:shadow-[0_22px_50px_-18px_rgba(201,162,75,0.4)] active:scale-[0.99] transition-all duration-300"
+                      >
+                        <div className="relative aspect-video w-full overflow-hidden bg-black">
+                          <img
+                            src={clip.thumbnail_url || FALLBACK_IMAGE}
+                            alt={clip.title || 'Clip'}
+                            onError={(e) => {
+                              (e.target as HTMLImageElement).src = FALLBACK_IMAGE;
+                            }}
+                            className="w-full h-full object-cover opacity-90 group-hover:opacity-100 group-hover:scale-105 transition-all duration-700"
+                            loading="lazy"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent pointer-events-none" />
+
+                          {/* Rank pill */}
+                          <span className="absolute top-2.5 start-2.5 text-[10px] font-black px-2 py-0.5 rounded-lg bg-[#C9A24B] text-black shadow-[0_4px_14px_rgba(201,162,75,0.5)]" dir="ltr">
+                            #{i + 1}
+                          </span>
+
+                          {/* Center Play Orb */}
+                          <span className="absolute inset-0 m-auto w-11 h-11 rounded-full bg-black/60 backdrop-blur-md border border-[#F0DDAE]/65 flex items-center justify-center shadow-[0_0_24px_rgba(201,162,75,0.5)] transition-all duration-300 group-hover:scale-110 group-hover:bg-[#C9A24B] group-hover:text-black text-white">
+                            <svg className="w-4 h-4 fill-current translate-x-[1px] rtl:-translate-x-[1px]" viewBox="0 0 24 24">
+                              <path d="M8 5v14l11-7z" />
+                            </svg>
+                          </span>
+
+                          {/* Bottom Overlay Badges */}
+                          <div className="absolute bottom-2 inset-x-2.5 flex items-center justify-between gap-2">
+                            {clipDur > 0 ? (
+                              <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-black/80 border border-white/15 text-white/90 backdrop-blur" dir="ltr">
+                                {fmtClipDur(clipDur)}
+                              </span>
+                            ) : <span />}
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-black/80 border border-[#C9A24B]/35 text-[#F0DDAE] backdrop-blur">
+                              {formatNumber(viewsVal)} {t.views}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Body */}
+                        <div className="p-3.5 flex flex-col gap-1.5">
+                          <h4 className="text-[13px] font-black text-white truncate group-hover:text-[#F0DDAE] transition-colors">
+                            {clip.title || (lang === 'en' ? 'Kick Clip' : 'لقطة من البث')}
+                          </h4>
+                          <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-white/45">
+                            <span className="truncate">{catName || 'Kick'}</span>
+                            {creatorName && (
+                              <span className="shrink-0 text-[#D9C08A]/85 truncate" dir="ltr">@{creatorName}</span>
+                            )}
+                          </div>
+                        </div>
+                      </a>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="p-8 rounded-3xl bg-white/[0.03] border border-dashed border-white/10 text-center text-white/40 text-sm font-bold">
+                  {t.noData}
+                </div>
+              )
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+                {[1, 2, 3, 4].map((i) => (
+                  <div key={i} className="rounded-[20px] border border-white/10 bg-white/[0.02] p-3 space-y-2.5">
+                    <Skeleton className="aspect-video w-full rounded-xl" />
+                    <Skeleton className="w-4/5 h-4 rounded-md" />
+                    <Skeleton className="w-3/5 h-3 rounded-md" />
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>

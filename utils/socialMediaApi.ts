@@ -1,25 +1,28 @@
-// Live social counters — zero-CPU-first architecture:
-//   1) Direct browser fetch for CORS-open APIs (0 Vercel server CPU)
-//   2) Single bundled /api/social?platform=all fallback (15-min CDN cache)
-//   3) Verified static fallback + 15-min localStorage cache
+// Live social counters — real live counts with minimal Fluid Active CPU:
+//   - Direct browser fetch for CORS-open APIs (Discord Invite, FixTweet, Mixerno YT)
+//   - Single bundled /api/social?platform=all call (15-min Vercel Edge CDN cache) for Mixerno TikTok + fallbacks
+//   - 15-min localStorage cache (firas_social_cache_v3)
+//   - WhatsApp curated at 43K per owner instruction
 
 export interface SocialMediaStats {
   instagram?: number;
   tiktok?: number;
   twitter?: number;
   youtube?: number;
+  discord?: number;
   whatsapp?: number;
 }
 
 export const FALLBACK = {
-  instagram: 21300, // curated — Instagram walls all free readers for this account
-  tiktok: 45800, // owner-confirmed TikTok followers (live sources down)
-  twitter: 68568,
-  youtube: 111326, // Level One Clan — live via Mixerno
-  whatsapp: 36000, // no public API — curated
+  instagram: 21300,
+  tiktok: 62327,
+  twitter: 54738,
+  youtube: 128932,
+  discord: 19088,
+  whatsapp: 43000,
 };
 
-const CACHE_KEY = 'firas_social_cache_v2';
+const CACHE_KEY = 'firas_social_cache_v3';
 export const SOCIAL_TTL_MS = 15 * 60 * 1000;
 
 async function fetchJson(url: string, timeoutMs = 7000): Promise<any> {
@@ -52,6 +55,15 @@ async function tryDirectTwitter(username = 'vfiras3'): Promise<number | null> {
   }
 }
 
+async function tryDirectDiscord(invite = 'tmfx'): Promise<number | null> {
+  try {
+    const d = await fetchJson(`https://discord.com/api/v10/invites/${invite}?with_counts=true`);
+    return num(d?.approximate_member_count);
+  } catch {
+    return null;
+  }
+}
+
 async function tryDirectYoutube(channelId = 'UCD7EpD4o6bw24c5o5vu4hGQ'): Promise<number | null> {
   try {
     const d = await fetchJson(`https://mixerno.space/api/youtube-channel-counter/user/${channelId}`);
@@ -62,21 +74,17 @@ async function tryDirectYoutube(channelId = 'UCD7EpD4o6bw24c5o5vu4hGQ'): Promise
   }
 }
 
-async function tryDirectTikTok(username = 'vfiras3'): Promise<number | null> {
-  try {
-    const d = await fetchJson(`https://user.tikmatrix.com/api/user?username=${username}`);
-    return num(String(d?.stats?.Followers ?? '').replace(/,/g, ''));
-  } catch {
-    return null;
-  }
-}
-
 export async function getInstagramFollowers(): Promise<number> {
   return FALLBACK.instagram;
 }
 
-export async function getTikTokFollowers(username = 'vfiras3'): Promise<number> {
-  return (await tryDirectTikTok(username)) ?? FALLBACK.tiktok;
+export async function getTikTokFollowers(): Promise<number> {
+  try {
+    const j = await fetchJson('/api/social?platform=tiktok');
+    return num(j?.count) ?? FALLBACK.tiktok;
+  } catch {
+    return FALLBACK.tiktok;
+  }
 }
 
 export async function getTwitterFollowers(username = 'vfiras3'): Promise<number> {
@@ -87,37 +95,33 @@ export async function getYouTubeSubscribers(channelId = 'UCD7EpD4o6bw24c5o5vu4hG
   return (await tryDirectYoutube(channelId)) ?? FALLBACK.youtube;
 }
 
+export async function getDiscordMembers(invite = 'tmfx'): Promise<number> {
+  return (await tryDirectDiscord(invite)) ?? FALLBACK.discord;
+}
+
 export async function getWhatsAppSubscribers(): Promise<number> {
   return FALLBACK.whatsapp;
 }
 
 export async function getAllSocialMediaStats(): Promise<SocialMediaStats> {
-  // 1) Try direct CORS-open fetches first (0 Vercel CPU)
-  const [directTw, directYt, directTt] = await Promise.all([
+  // Fetch CORS-open endpoints directly in browser (0 Vercel CPU) + 1 single cached /api/social?platform=all for TikTok & backup
+  const [directTw, directDc, server] = await Promise.all([
     tryDirectTwitter('vfiras3'),
-    tryDirectYoutube('UCD7EpD4o6bw24c5o5vu4hGQ'),
-    tryDirectTikTok('vfiras3'),
+    tryDirectDiscord('tmfx'),
+    fetchJson('/api/social?platform=all').catch(() => null),
   ]);
 
-  let twitter = directTw;
-  let youtube = directYt;
-  let tiktok = directTt;
-
-  // 2) Only if direct browser fetches failed (e.g. adblocker/CORS), do ONE bundled call to /api/social?platform=all
-  if (!twitter || !youtube) {
-    try {
-      const server = await fetchJson('/api/social?platform=all');
-      if (!twitter && typeof server?.twitter === 'number' && server.twitter > 0) twitter = server.twitter;
-      if (!youtube && typeof server?.youtube === 'number' && server.youtube > 0) youtube = server.youtube;
-      if (!tiktok && typeof server?.tiktok === 'number' && server.tiktok > 0) tiktok = server.tiktok;
-    } catch { /* fallback below */ }
-  }
+  const twitter = directTw ?? num(server?.twitter) ?? FALLBACK.twitter;
+  const discord = directDc ?? num(server?.discord) ?? FALLBACK.discord;
+  const tiktok = num(server?.tiktok) ?? FALLBACK.tiktok;
+  const youtube = num(server?.youtube) ?? FALLBACK.youtube;
 
   const stats: SocialMediaStats = {
     instagram: FALLBACK.instagram,
-    tiktok: tiktok ?? FALLBACK.tiktok,
-    twitter: twitter ?? FALLBACK.twitter,
-    youtube: youtube ?? FALLBACK.youtube,
+    tiktok,
+    twitter,
+    youtube,
+    discord,
     whatsapp: FALLBACK.whatsapp,
   };
   try {
@@ -140,8 +144,8 @@ export function readSocialCache(): (SocialMediaStats & { _fresh: boolean }) | nu
 }
 
 export function formatFollowerCount(count: number): string {
-  if (count >= 1000000) return `${(count / 1000000).toFixed(1)}M+`;
-  if (count >= 1000) return `${(count / 1000).toFixed(1)}K+`;
+  if (count >= 1000000) return `${(count / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (count >= 1000) return `${(count / 1000).toFixed(1).replace(/\.0$/, '')}K`;
   return count.toString();
 }
 
